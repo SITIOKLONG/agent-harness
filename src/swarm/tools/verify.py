@@ -40,18 +40,44 @@ def _metrics_from_text(text: str) -> Metrics:
         return Metrics(passed=False, error=f"cannot parse metrics: {exc}")
 
 
-def _passed_junit(path: Path) -> list[str]:
+def _passed_junit(path: Path, worktree: str | Path | None = None) -> list[str]:
     try:
         if path.stat().st_size > 2_000_000:
             return []
         tree = ET.parse(path)
     except (OSError, ET.ParseError):
         return []
-    return sorted({
-        f"{node.get('classname', '')}::{node.get('name', '')}"[:240]
-        for node in tree.iter("testcase")
-        if node.get("name") and not any(child.tag in {"failure", "error", "skipped"} for child in node)
-    })[:250]
+    root = Path(worktree).resolve() if worktree else None
+    passed = set()
+    for case in tree.iter("testcase"):
+        name = case.get("name")
+        if not name or any(child.tag in {"failure", "error", "skipped"} for child in case):
+            continue
+        owner = case.get("classname", "")
+        check = f"{owner}::{name}"
+        # xunit2 only provides a dotted classname. In xunit1 the runner also
+        # records the Python source, distinguishing a module from a namesake class.
+        file = case.get("file")
+        if file and root:
+            try:
+                source = (root / file).resolve(strict=True)
+                relative = source.relative_to(root)
+            except (ValueError, OSError, RuntimeError):
+                continue
+            if source.suffix != ".py" or not source.is_file():
+                continue
+            module = "." + relative.with_suffix("").as_posix().replace("/", ".") + "."
+            qualified = "." + owner + "."
+            if qualified.count(module) == 1:
+                classes = qualified.split(module, 1)[1].strip(".").replace(".", "::")
+                check = "::".join(part for part in (relative.as_posix(), classes, name) if part)
+            else:
+                # Classname prefixes can vary between runners. Retain the full
+                # name for identification but take the module only from the file.
+                check = f"{relative.as_posix()}::{owner}::{name}"
+        if len(check) <= 512:
+            passed.add(check)
+    return sorted(passed)[:250]
 
 
 async def _run_worker(
@@ -167,14 +193,14 @@ async def run(
         try:
             data = json.loads(metrics_path.read_text())
             data["run_id"], data["tier"] = run_id, tier
-            data["verified_checks"] = _passed_junit(junit_path)
+            data["verified_checks"] = _passed_junit(junit_path, worktree)
             return Metrics(**data)
         except Exception as exc:
             return Metrics(passed=False, error=f"bad metrics file: {exc}")
 
     metrics = _metrics_from_text(stdout)
     metrics.run_id, metrics.tier = run_id, tier
-    metrics.verified_checks = _passed_junit(junit_path)
+    metrics.verified_checks = _passed_junit(junit_path, worktree)
     if not metrics.passed and not metrics.error:
         metrics.error = stderr[-2000:] or stdout[-2000:]
     return metrics

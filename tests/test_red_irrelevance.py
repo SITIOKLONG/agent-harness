@@ -261,3 +261,32 @@ async def test_substantive_rejections_are_lead_evidence_but_not_red_false_passes
     samples = (await evolution.history(project))["samples"]
     assert unavailable.id not in {row["run_id"] for row in samples}
     assert {row["outcome"] for row in samples} == {"accepted", "acceptance_rejected"}
+
+
+@pytest.mark.asyncio
+async def test_actual_source_distinguishes_identical_dotted_junit_ids(tmp_path):
+    checked = []
+    for label, filename, body in (
+        ("focused", "test_acceptance_flow.py", "class TestHelpers_test:\n    def test_receipt(self): pass\n"),
+        ("other", "test_acceptance_flow/TestHelpers_test.py", "def test_receipt(): pass\n"),
+    ):
+        root = tmp_path / label
+        path = root / filename
+        path.parent.mkdir(parents=True)
+        path.write_text(body)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "add", filename], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@localhost",
+                        "commit", "-qm", "Fixture sources"], cwd=root, check=True)
+        xml = root / "report.xml"
+        subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                        "--rootdir", str(root), "-o", "junit_family=xunit1", "--junitxml", str(xml), filename],
+                       cwd=root, check=True, capture_output=True)
+        [fallback] = _passed_junit(xml)
+        [canonical] = _passed_junit(xml, root)
+        assert canonical.startswith(filename + "::")
+        assert evolution.focused([canonical]) == (label == "focused")
+        profile = await proof_profile.evidence(str(root), "HEAD", [canonical])
+        assert bool(profile) == (label == "focused")
+        checked.append((fallback, canonical))
+    assert checked[0][0] == checked[1][0] and checked[0][1] != checked[1][1]

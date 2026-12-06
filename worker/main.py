@@ -130,7 +130,7 @@ async def _run(job_id: str, job: Job) -> None:
             metrics = (Metrics.model_validate_json(metrics_path.read_text()) if metrics_path.exists()
                        else _metrics_from_text(out.decode(errors="replace")))
             metrics.run_id, metrics.tier = job.run_id, job.tier
-            metrics.verified_checks = _passed_junit(junit_path)
+            metrics.verified_checks = _passed_junit(junit_path, job.cwd)
             state.metrics = metrics.model_dump()
             state.status = "done"
     except asyncio.CancelledError:

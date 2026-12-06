@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import re
 from collections.abc import Iterable
+from pathlib import PurePosixPath
 
 from pydantic import BaseModel
 
@@ -25,6 +26,8 @@ class FocusedCase(BaseModel):
 
 def is_focused(check: str) -> bool:
     owner, separator, name = check.partition("::")
+    if owner.endswith(".py"):
+        return bool(separator and name and re.fullmatch(r"test_acceptance_\w+\.py", PurePosixPath(owner).name))
     candidate = _OWNER.search(owner)
     if not (separator and name and candidate):
         return False
@@ -41,6 +44,16 @@ async def evidence(repo: str, revision: str, checks: Iterable[str]) -> list[Focu
     paths: dict[str, tuple[list[str], str]] = {}
     for check in records:
         owner, _, name = check.partition("::")
+        if owner.endswith(".py"):
+            path = PurePosixPath(owner)
+            if path.is_absolute() or ".." in path.parts:
+                return []
+            # Keep locators compatible with earlier assertions stored under dotted JUnit classnames.
+            before_params, bracket, params = name.partition("[")
+            classes, _, method = before_params.rpartition("::")
+            case = ("." + classes.replace("::", ".") if classes else "") + "::" + method + bracket + params
+            paths[check] = [owner], case
+            continue
         match = _OWNER.search(owner)
         prefix = re.split(r"[./]", owner[:match.start("module")].rstrip("./"))[-7:]
         prefix = [part for part in prefix if part]

@@ -19,7 +19,7 @@ verify:
   full: >-
     set -- tests src/swarm/test_*.py docs/test_desk_v1.py docs/test_external_workers.py docs/test_supply_dispatch.py;
     env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=src
-    "$SWARM_REPO/.venv/bin/python" -m pytest -q --junitxml "$SWARM_JUNIT_XML" "$@" &&
+    "$SWARM_REPO/.venv/bin/python" -m pytest -q -o junit_family=xunit1 --junitxml "$SWARM_JUNIT_XML" "$@" &&
     (cd web && env -i PATH="$PATH" HOME="$HOME" npm ci --no-audit --no-fund &&
     env -i PATH="$PATH" HOME="$HOME" npm run build) &&
     echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'
