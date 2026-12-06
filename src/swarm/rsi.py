@@ -185,7 +185,7 @@ async def _loop(
                             checks=proof["verified_checks"],
                             baseline_approved=bool(verdict and verdict["lens"] == "aggregate"
                                                    and verdict["decision"] == "approve"),
-                            reason=assessment.reason,
+                            reason=assessment.reason, patch_digest=assessment.patch_digest,
                             lead_trial=r.cost.get("lead_policy") if r else None,
                         )
                         for policy in policies:

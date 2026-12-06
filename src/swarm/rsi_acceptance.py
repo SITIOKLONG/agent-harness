@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from typing import Literal
@@ -21,6 +22,7 @@ class Assessment(BaseModel):
     checks: list[str] = Field(default_factory=list, max_length=12)
     next_check: str = Field(default="", max_length=1000)
     defect: Literal["missing_proof", "other"] = "other"
+    patch_digest: str = ""
 
 
 def repair(reason: str, next_check: str, *, defect: Literal["missing_proof", "other"] = "other") -> Assessment:
@@ -35,7 +37,8 @@ async def _judge(payload: dict) -> Assessment:
         "IDs jointly prove the entire criterion. Cite exact check IDs from the supplied list; never cite skipped "
         "tests, infer a test ran, or invent checks. If evidence does not establish the criterion, ask for the "
         "smallest concrete missing executable check, not unrelated work. Set defect=missing_proof only for a "
-        "genuinely missing or non-relevant executed acceptance assertion."
+        "genuinely missing or non-relevant executed acceptance assertion. "
+        "Leave patch_digest empty; the harness computes it independently."
     )
     body = json.dumps(payload, ensure_ascii=False)
     if settings.strategist_backend == "codex":
@@ -59,13 +62,6 @@ async def evaluate(work: dict, candidate_id: str) -> Assessment:
                  if n["name"] == "verify:full" and n["status"] == "done"), None)
     metrics = full["metrics"] if full else {}
     checks = list(metrics.get("verified_checks") or [])
-    if not metrics.get("passed") or not checks:
-        return repair(
-            "No executed, passing check IDs were recorded by the candidate's full verifier.",
-            "Add or run a focused acceptance case under src/swarm/test_acceptance_*.py "
-            "that exercises the milestone. The full verifier must record the relevant case as passed.",
-            defect="missing_proof",
-        )
     try:
         manifest = load_manifest(candidate.project)
         if not re.fullmatch(r"[0-9a-f]{40,64}", base or "") or base == revision:
@@ -76,6 +72,14 @@ async def evaluate(work: dict, candidate_id: str) -> Assessment:
                             base, revision, "--"], timeout=20)
         if not patch.strip():
             return repair("The candidate has no reviewable change.", "Produce a substantive candidate change.")
+        digest = hashlib.sha256(patch.encode()).hexdigest()
+        if not metrics.get("passed") or not checks:
+            return repair(
+                "No executed, passing check IDs were recorded by the candidate's full verifier.",
+                "Add or run a focused acceptance case under src/swarm/test_acceptance_*.py "
+                "that exercises the milestone. The full verifier must record the relevant case as passed.",
+                defect="missing_proof",
+            ).model_copy(update={"patch_digest": digest})
         result = await _judge({
             "milestone": work["title"], "acceptance": work["acceptance"], "revision": revision,
             "verified_checks": checks, "patch": patch[:28000], "patch_truncated": len(patch) > 28000,
@@ -85,5 +89,5 @@ async def evaluate(work: dict, candidate_id: str) -> Assessment:
                       "Retry the evidence review with a small, reproducible candidate.")
     if result.verdict == "accept" and (not result.checks or not set(result.checks) <= set(checks)):
         return repair("The reviewer cited checks that did not execute.", "Record the exact relevant executable check.",
-                      defect="missing_proof")
-    return result
+                      defect="missing_proof").model_copy(update={"patch_digest": digest})
+    return result.model_copy(update={"patch_digest": digest})

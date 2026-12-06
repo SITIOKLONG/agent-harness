@@ -131,10 +131,10 @@ async def close_failed_trial(project: str, policy_id: int, run_id: str, failed_g
 
 async def observe(
     candidate_id: str, project: str, scope: str, *, accepted: bool, coverage_miss: bool,
-    checks: list[str], baseline_approved: bool, reason: str, lead_trial: int | None = None,
+    checks: list[str], baseline_approved: bool, reason: str, patch_digest: str, lead_trial: int | None = None,
 ) -> list[dict]:
     """Learn only from a real, distinct publish/acceptance outcome, not a trace or a chat."""
-    if not settings.rsi_policy_evolution or not (accepted or coverage_miss or lead_trial):
+    if not settings.rsi_policy_evolution or not patch_digest or not (accepted or coverage_miss or lead_trial):
         return []
     async with _lock, Session() as session:
         run = await session.get(Run, candidate_id)
@@ -146,7 +146,7 @@ async def observe(
         sample = EvolutionSample(run_id=candidate_id, project=project, scope=scope, facts={
             "outcome": "accepted" if accepted else "coverage_miss" if coverage_miss else "canary_rejected",
             "focused": focused(checks), "baseline_approved": baseline_approved,
-            "reason": reason[:300], "lead_trial": lead_trial,
+            "reason": reason[:300], "lead_trial": lead_trial, "patch_digest": patch_digest,
         })
         session.add(sample)
         try:
@@ -160,19 +160,30 @@ async def observe(
             EvolutionSample.project == project, EvolutionSample.scope == scope
         ).order_by(EvolutionSample.created_at, EvolutionSample.run_id).limit(60)))
         positives = [{"run_id": x.run_id, **x.facts} for x in examples if x.facts["outcome"] == "accepted"]
-        misses = [{"run_id": x.run_id, **x.facts} for x in examples
-                  if x.facts["outcome"] == "coverage_miss" and x.facts["baseline_approved"]]
+        miss_by_patch = {}
+        for x in examples:
+            if (x.facts["outcome"] == "coverage_miss" and x.facts["baseline_approved"]
+                    and x.facts.get("patch_digest")):
+                miss_by_patch.setdefault(x.facts["patch_digest"], {"run_id": x.run_id, **x.facts})
+        misses = list(miss_by_patch.values())
         changed = []
         # Do not reuse the discovery example to claim a replay win.
         if len(misses) >= 2 and not any(x.role == "red_team" for x in snapshots):
             score = replay(RED_RULE, positives, misses[1:])
             proposed = EvolutionPolicy(
                 project=project, scope=scope, role="red_team", rule=RED_RULE,
-                status="promoted" if score["promote"] else "rejected",
+                status="trial" if score["promote"] else "rejected",
                 evidence={"discovered_on": misses[0]["run_id"], **score},
             )
             session.add(proposed)
             changed.append(proposed)
+        if accepted:
+            trial_red = next((x for x in snapshots if x.role == "red_team" and x.status == "trial"), None)
+            if trial_red and len(misses) >= 2:
+                score = replay(RED_RULE, positives, misses[1:])
+                trial_red.status = "promoted" if score["promote"] else "rejected"
+                trial_red.evidence = {**trial_red.evidence, **score, "positive_canary": candidate_id}
+                changed.append(trial_red)
         if len(misses) >= 2 and not any(x.role == "lead" for x in snapshots):
             proposed = EvolutionPolicy(
                 project=project, scope=scope, role="lead", rule=LEAD_RULE, status="trial",

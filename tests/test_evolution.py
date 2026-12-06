@@ -10,7 +10,7 @@ from swarm.db import Session, init_db
 from swarm.models import RsiCampaign, RsiWork
 from swarm.rsi_acceptance import Assessment
 from swarm.schemas import Manifest, RedVerdict, TaskSpec
-from swarm.store import create_run, get_run
+from swarm.store import create_run, get_run, update_run
 
 PROJECT = "agent-harness"
 
@@ -76,7 +76,7 @@ async def test_real_git_runner_closes_two_learning_cycles(tmp_path, monkeypatch)
         run = await get_run(run_id)
         calls.append((run_id, run.cost.get("lead_policy"), run.goal))
         p = Path(wt.path)
-        (p / "notes.txt").write_text("alpha")
+        (p / "notes.txt").write_text("alpha" if run.cost.get("lead_policy") else f"alpha attempt {len(calls)}")
         if run.cost.get("lead_policy"):
             (p / "src").mkdir(exist_ok=True)
             (p / "src/test_acceptance_scope.py").write_text(
@@ -125,7 +125,8 @@ async def test_real_git_runner_closes_two_learning_cycles(tmp_path, monkeypatch)
     red_rule = next(p for p in policies if p["role"] == "red_team")
     lead_rule = next(p for p in policies if p["id"] == trial_id)
     assert red_rule["evidence"]["discovered_on"] == one
-    assert red_rule["evidence"]["held_out"] == [two]
+    assert two in red_rule["evidence"]["held_out"] and one not in red_rule["evidence"]["held_out"]
+    assert red_rule["evidence"]["positive_canary"] == canary
     assert red_rule["status"] == lead_rule["status"] == "promoted"
     assert lead_rule["evidence"]["canary_run"] == canary
     assert git("rev-parse", "HEAD") == base
@@ -161,3 +162,28 @@ async def test_periodic_red_audit_assigns_and_deduplicates_repair():
     [repair] = [x for x in items if x["blocker"]]
     assert repair["evidence"]["source"] == "red_team_audit"
     assert (await rsi_strategy.next_work(key))["key"] == repair["key"]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_patch_does_not_count_as_an_independent_holdout(monkeypatch):
+    await init_db()
+    monkeypatch.setattr(evolution.settings, "rsi_policy_evolution", True)
+    project = "proof-dedup"
+    scope = evolution.scope_for(project, {"title": "Independent proof", "acceptance": "Run the focused check"})
+    runs = []
+    for idx, digest in enumerate(("same-diff", "same-diff", "different-diff")):
+        run = await create_run(project, f"case {idx}", metadata={"evolution_scope": scope})
+        await update_run(run.id, status="merged", cost={**run.cost, "published_ref": f"{idx+1}" * 40})
+        runs.append(run.id)
+        variations = await evolution.observe(
+            run.id, project, scope, accepted=False, coverage_miss=True,
+            checks=["test_other::test_regression"], baseline_approved=True,
+            reason="Missing independently executed evidence", patch_digest=digest,
+        )
+        if idx < 2:
+            assert variations == []
+    observed = (await evolution.history(project))["policies"]
+    red, = [x for x in observed if x["role"] == "red_team"]
+    assert red["status"] == "trial"
+    assert red["evidence"]["discovered_on"] == runs[0]
+    assert red["evidence"]["held_out"] == [runs[2]]
