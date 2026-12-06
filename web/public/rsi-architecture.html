@@ -1,0 +1,1072 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>RSI 自動自我改進系統架構設計｜模型分工・規則邊界・公平基準與評測邏輯</title>
+<style>
+:root {
+  --bg: #f3f6fa;
+  --surface: #ffffff;
+  --surface-alt: #f8fafc;
+  --ink: #0f172a;
+  --ink-soft: #334155;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --brand: #0f766e;
+  --brand-soft: #ccfbf1;
+  --brand-ink: #115e59;
+  --blue: #1d4ed8;
+  --blue-soft: #dbeafe;
+  --purple: #6d28d9;
+  --purple-soft: #ede9fe;
+  --amber: #b45309;
+  --amber-soft: #fef3c7;
+  --rose: #be123c;
+  --rose-soft: #ffe4e6;
+  --green: #15803d;
+  --green-soft: #dcfce7;
+  --radius: 13px;
+  --shadow: 0 2px 8px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.65;
+  font-size: 14.5px;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+  padding: 10px 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.brand-wrap { display: flex; align-items: center; gap: 10px; }
+.brand-badge {
+  background: var(--ink);
+  color: #fff;
+  font-weight: 800;
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  letter-spacing: 0.05em;
+}
+.brand-title { font-weight: 800; font-size: 15.5px; color: var(--ink); }
+.top-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nav-link {
+  color: var(--ink-soft);
+  text-decoration: none;
+  font-size: 12.8px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 7px;
+  transition: all 0.12s;
+}
+.nav-link:hover { background: var(--surface-alt); color: var(--brand); }
+.lang-btn {
+  border: 1px solid var(--brand);
+  background: #f0fdfa;
+  color: var(--brand-ink);
+  font-weight: 800;
+  font-size: 12.5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.lang-btn:hover { background: var(--brand); color: #fff; }
+
+.container { max-width: 1340px; margin: 0 auto; padding: 24px 20px 68px; }
+
+/* Hero */
+.hero {
+  background: linear-gradient(135deg, #0f172a 0%, #115e59 100%);
+  color: #f8fafc;
+  border-radius: 16px;
+  padding: 34px 36px;
+  margin-bottom: 24px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.15);
+}
+.hero-kicker {
+  display: inline-block;
+  background: rgba(45, 212, 191, 0.18);
+  color: #5eead4;
+  border: 1px solid rgba(94, 234, 212, 0.35);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 11px;
+  border-radius: 999px;
+  margin-bottom: 12px;
+}
+.hero h1 {
+  margin: 0 0 12px;
+  font-size: clamp(22px, 2.9vw, 31px);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+.hero p {
+  margin: 0 0 22px;
+  color: #cbd5e1;
+  max-width: 1020px;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.pillar-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+}
+.p-card {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  padding: 13px 16px;
+}
+.p-card strong { display: block; font-size: 14.5px; color: #5eead4; margin-bottom: 4px; }
+.p-card span { font-size: 12.6px; color: #e2e8f0; line-height: 1.5; display: block; }
+
+/* Section Card */
+.sec-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 26px 28px;
+  margin-bottom: 24px;
+  box-shadow: var(--shadow);
+}
+.sec-tag {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--brand-ink);
+  background: var(--brand-soft);
+  padding: 2px 9px;
+  border-radius: 5px;
+  margin-bottom: 6px;
+}
+.sec-card h2 {
+  margin: 0 0 8px;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+.sec-lead {
+  margin: 0 0 20px;
+  color: var(--ink-soft);
+  font-size: 14.5px;
+  max-width: 1080px;
+}
+
+/* Model Roster Grid */
+.diagram-box {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fcfdff;
+  padding: 16px;
+  margin-bottom: 20px;
+  overflow-x: auto;
+}
+.model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 15px;
+}
+.m-card {
+  border: 1px solid var(--line);
+  border-top: 5px solid var(--ink);
+  border-radius: 11px;
+  padding: 18px 19px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.m-card.mc-master { border-top-color: var(--blue); }
+.m-card.mc-brain { border-top-color: var(--purple); }
+.m-card.mc-worker { border-top-color: var(--brand); }
+.m-card.mc-visual { border-top-color: var(--amber); }
+
+.m-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.m-title { margin: 0; font-size: 16.5px; font-weight: 800; }
+.m-badge {
+  font-size: 11.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+}
+.mb-blue { background: var(--blue-soft); color: var(--blue); }
+.mb-purple { background: var(--purple-soft); color: var(--purple); }
+.mb-teal { background: var(--brand-soft); color: var(--brand-ink); }
+.mb-amber { background: var(--amber-soft); color: var(--amber); }
+
+.m-block {
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13.3px;
+}
+.m-block strong { display: block; color: var(--ink); margin-bottom: 3px; font-size: 12.8px; }
+.m-block p { margin: 0; color: var(--ink-soft); }
+.m-warn {
+  margin-top: auto;
+  background: var(--rose-soft);
+  border: 1px solid #fecdd3;
+  color: #881337;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 12.6px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+/* Rules Can / Cannot */
+.can-cant-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px;
+}
+.rule-box {
+  border-radius: 11px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+}
+.rule-box.can { background: #f0fdf4; border-color: #86efac; }
+.rule-box.cant { background: #fff1f2; border-color: #fda4af; }
+.rule-box h3 { margin: 0 0 10px; font-size: 16px; }
+.rule-list { margin: 0; padding-left: 19px; font-size: 13.6px; color: var(--ink-soft); }
+.rule-list li { margin-bottom: 8px; }
+.rule-list li strong { color: var(--ink); }
+
+/* Baseline & Fair Test Cards */
+.three-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.logic-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+.logic-card .kicker {
+  font-size: 11px; font-weight: 800; color: var(--brand-ink); text-transform: uppercase; letter-spacing: 0.04em;
+}
+.logic-card h3 { margin: 4px 0 8px; font-size: 15.5px; }
+.logic-card p { margin: 0; font-size: 13.4px; color: var(--ink-soft); }
+
+.fair-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 12px;
+}
+.fair-item {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--blue);
+  border-radius: 8px;
+  padding: 12px 15px;
+  background: #fff;
+}
+.fair-item h4 { margin: 0 0 4px; font-size: 14.2px; }
+.fair-item p { margin: 0; font-size: 13.2px; color: var(--ink-soft); }
+
+/* Eval Metric Matrix */
+.eval-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.eval-table th, .eval-table td {
+  padding: 11px 13px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top;
+}
+.eval-table thead th { background: #f1f5f9; font-weight: 800; font-size: 12.8px; color: var(--ink); }
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+
+/* Execution Order Timeline */
+.order-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.o-step {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: var(--surface-alt);
+  position: relative;
+}
+.o-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 2px 9px; border-radius: 999px; background: var(--ink); color: #fff;
+  font-size: 11.5px; font-weight: 800; margin-bottom: 6px;
+}
+.o-owner {
+  float: right; font-size: 11.5px; font-weight: 700; color: var(--brand-ink);
+  background: var(--brand-soft); padding: 2px 8px; border-radius: 5px;
+}
+.o-step h4 { margin: 4px 0 6px; font-size: 14.5px; clear: both; }
+.o-step p { margin: 0; font-size: 13px; color: var(--ink-soft); }
+
+/* Interactive Failure Analyzer */
+.clinic-wrap {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 16px;
+}
+.c-tabs { display: flex; flex-direction: column; gap: 7px; }
+.c-btn {
+  text-align: left; padding: 11px 13px; border-radius: 9px;
+  border: 1.5px solid var(--line); background: var(--surface-alt);
+  font-weight: 700; font-size: 13.4px; color: var(--ink); cursor: pointer; transition: all 0.12s;
+}
+.c-btn:hover { border-color: var(--brand); background: #f0fdfa; }
+.c-btn.active { border-color: var(--brand); background: #f0fdfa; color: var(--brand-ink); }
+.c-detail {
+  border: 1px solid #99f6e4; border-left: 5px solid var(--brand);
+  border-radius: 10px; padding: 20px 22px; background: linear-gradient(180deg, #f0fdfa 0%, #fff 40%);
+}
+.c-detail h3 { margin: 0 0 10px; font-size: 17px; }
+.c-detail p { margin: 0 0 12px; font-size: 13.8px; color: var(--ink-soft); }
+
+@media (max-width: 960px) {
+  .clinic-wrap { grid-template-columns: 1fr; }
+  .hero { padding: 24px 20px; }
+  .sec-card { padding: 20px 18px; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand-wrap">
+    <span class="brand-badge">RSI ARCHITECTURE</span>
+    <span class="brand-title" id="navTitle"></span>
+  </div>
+  <nav class="top-nav">
+    <a class="nav-link" href="#sec-models" id="nav1"></a>
+    <a class="nav-link" href="#sec-rules" id="nav2"></a>
+    <a class="nav-link" href="#sec-fair" id="nav3"></a>
+    <a class="nav-link" href="#sec-metrics" id="nav4"></a>
+    <a class="nav-link" href="#sec-order" id="nav5"></a>
+    <a class="nav-link" href="#sec-pitfalls" id="nav6"></a>
+    <button class="lang-btn" id="btnLang" type="button"></button>
+  </nav>
+</header>
+
+<main class="container">
+  <section class="hero" id="heroSec"></section>
+
+  <section class="sec-card" id="round-panel">
+    <h2 id="round-title"></h2>
+    <label for="round-file" id="round-label"></label>
+    <input type="file" accept=".json,application/json" id="round-file">
+    <div id="round-data" aria-live="polite"></div>
+  </section>
+
+  <!-- 1. MODEL ROLES & PERSONALITIES -->
+  <section class="sec-card" id="sec-models">
+    <span class="sec-tag">MODEL SPECIALIZATION &amp; HIERARCHY</span>
+    <h2 id="s1Title"></h2>
+    <p class="sec-lead" id="s1Lead"></p>
+    <div class="diagram-box" id="archDiagram"></div>
+    <div class="model-grid" id="modelGrid"></div>
+  </section>
+
+  <!-- 2. RULES: WHAT CAN & CANNOT BE DONE -->
+  <section class="sec-card" id="sec-rules">
+    <span class="sec-tag">GOVERNANCE &amp; HARD BOUNDARIES</span>
+    <h2 id="s2Title"></h2>
+    <p class="sec-lead" id="s2Lead"></p>
+    <div class="can-cant-grid" id="rulesGrid"></div>
+  </section>
+
+  <!-- 3. BASELINES & FAIR TESTING LOGIC -->
+  <section class="sec-card" id="sec-fair">
+    <span class="sec-tag">BASELINE &amp; FAIR TEST LOGIC</span>
+    <h2 id="s3Title"></h2>
+    <p class="sec-lead" id="s3Lead"></p>
+    <div class="three-col" id="baselineCards"></div>
+    <h3 style="margin:18px 0 10px;font-size:16.5px;" id="fairSubTitle"></h3>
+    <div class="fair-grid" id="fairGrid"></div>
+  </section>
+
+  <!-- 4. EVALUATION METRIC DESIGN -->
+  <section class="sec-card" id="sec-metrics">
+    <span class="sec-tag">EVALUATION METRIC MATRIX</span>
+    <h2 id="s4Title"></h2>
+    <p class="sec-lead" id="s4Lead"></p>
+    <div class="table-scroll" id="metricTableWrap"></div>
+  </section>
+
+  <!-- 5. DISTRIBUTED EXECUTION ORDER -->
+  <section class="sec-card" id="sec-order">
+    <span class="sec-tag">DISTRIBUTED DISPATCH &amp; ORDER</span>
+    <h2 id="s5Title"></h2>
+    <p class="sec-lead" id="s5Lead"></p>
+    <div class="order-steps" id="orderSteps"></div>
+  </section>
+
+  <!-- 6. DEEP LOGIC ON BREAKING BOTTLENECKS -->
+  <section class="sec-card" id="sec-pitfalls">
+    <span class="sec-tag">PRACTICAL FAILURE DIAGNOSTICS</span>
+    <h2 id="s6Title"></h2>
+    <p class="sec-lead" id="s6Lead"></p>
+    <div class="clinic-wrap">
+      <div class="c-tabs" id="pitfallTabs"></div>
+      <div class="c-detail" id="pitfallDetail" aria-live="polite"></div>
+    </div>
+  </section>
+</main>
+
+<script id="embedded-round" type="application/json">null</script>
+<script>
+(() => {
+  let lang = "zh";
+  let activePitfall = 0;
+
+  const DATA = {
+    zh: {
+      navTitle: "RSI 自動自我改進系統設計邏輯：分工、規則、公平測試與評測體系",
+      nav: ["1. 模型性格與主從分工", "2. 規則與紅線邊界", "3. Baseline 與公平測試", "4. 評測指標設計邏輯", "5. 分散式派工秩序", "6. 常見卡關邏輯拆解"],
+      langBtn: "Switch to English",
+      hero: {
+        kicker: "RECURSIVE SELF-IMPROVEMENT (RSI) 系統工程核心邏輯",
+        title: "為什麼多數 RSI 跑不好？因為把「自動改進」誤當成「放任單一模型自由發揮」",
+        desc: "真正能持續突破單一目標的 RSI，靠的不是運氣，而是極度清晰的底層制度設計：第一，透徹理解每個 AI 模型的真實性格與能力邊界，決定誰當主帥（Master）、誰當智囊（Brain）、誰當執行工兵（Slave）、誰負責視覺呈現；第二，把「什麼能改、什麼絕對不准碰」的規則寫死；第三，建立無可爭議的 Baseline 與絕對公平的對照測試（Fair Test）；第四，設計無法鑽漏洞的多維度評測指標，並讓所有分散式資源按照嚴密秩序運轉。",
+        pillars: [
+          { t: "知人善任的模型分工", d: "DeepSeek Flash 1017 掌舵定規則、Astra 唯讀出高智商洞見（關住防抽風）、Sol 紮實算數寫碼、Opus 負責視覺化呈現。" },
+          { t: "極度明確的規則與禁令", d: "先畫死不可跨越的紅線（禁改裁判、禁偷看答案、禁針對個案硬調），再開放演算法改進空間。" },
+          { t: "三層 Baseline 與公平對決", d: "同起點、同算力、同干擾序列，且每輪必帶「零改動原樣續訓對照組」，徹底剝離假性進步。" },
+          { t: "主從制衡的評測指標", d: "以真實外部表現取代內部訓練 Loss，同時用精度、抗干擾度、穩定平滑度與延遲互相制衡。" },
+        ],
+      },
+      s1Title: "一、摸透每個模型的真實脾氣：決定誰當主帥、誰當大腦、誰幹活",
+      s1Lead: "做 RSI 最忌諱「迷信單一高分模型包辦一切」。每個模型都有鮮明的天賦與致命缺陷——最強的架構，是把每個模型放在能放大它長處、同時用制度鎖死它短處的位置：",
+      models: [
+        {
+          cls: "mc-master",
+          name: "DeepSeek Flash 1017 — 總指揮主帥（Master）與立法者",
+          badge: "核心定位：掌舵決策 · 制定規則 · 秩序總管",
+          bCls: "mb-blue",
+          good: "極度理解人類的真實意圖，溝通清晰講人話，邏輯條理與秩序感極強。非常擅長把大目標拆解成嚴密規則（Guidelines & Rules）、分配分散式算力槽位、審視全局進度並做出冷靜客觀的取捨裁決。",
+          doWhat: "負責把關全場：接收人類目標 → 向智囊提問並把天馬行空的洞見「翻譯成嚴謹可執行的工程規格」 → 分派任務給各路工兵 → 對照評測結果拍板誰晉級、誰淘汰。",
+          warn: "⚠️ 邊界控制：主帥負責決策、立規矩與盯驗收，不親自下海寫幾千行底層實作細節或盯枯燥長迴圈，確保全局視野永遠清醒不混亂。",
+        },
+        {
+          cls: "mc-brain",
+          name: "Astra — 首席科學智囊與紅隊大腦（Advisory Brain）",
+          badge: "核心定位：高智商破局 · 深度推導 · 唯讀紅隊",
+          bCls: "mb-purple",
+          good: "智商與抽象洞察力極高，能一眼看穿深層數學結構矛盾、隱性因果漏洞與複雜系統的真正瓶頸，也能對實驗方案進行極犀利的紅隊挑錯（Red-Teaming）。",
+          doWhat: "專職深度診斷與提假設：分析為什麼模型卡關、設計免重訓的機理診斷實驗、提出下一輪最有潛力的突破方向，交由 Master 審核轉化。",
+          warn: "🚨 致命弱點與防呆鐵律：Astra 極容易「不說人話」（過度抽象晦澀），且一旦給它直接控制權自己改系統或派工，非常容易失控「自己抽風」把專案搞亂！因此必須將它嚴格限制在【純唯讀顧問位】——只准出腦子寫分析，嚴禁直接指揮工兵或動生產環境！",
+        },
+        {
+          cls: "mc-worker",
+          name: "Sol — 數理落地與工程執行工兵（Execution Slaves）",
+          badge: "核心定位：數學實作 · 精準寫碼 · 平行攻堅",
+          bCls: "mb-teal",
+          good: "極強的動手實幹能力，擅長數學公式落地、複雜演算法編寫、資料處理與排錯，執行力快狠準，能把明確規格高質量轉化為穩定運行的程式碼。",
+          doWhat: "多實例平行領命：每個工兵負責獨立分配到的實驗分支與計算資源，嚴格按 Master 下發的單一變因規格改碼、跑通啟動健康檢查、執行自動化訓練與評測回收。",
+          warn: "⚠️ 邊界控制：工兵只對「把指定規格精準做出來並跑出真實數據」負責，無權自行更改實驗方向、無權順手多改兩個超參數、更無權觸碰評測標準。",
+        },
+        {
+          cls: "mc-visual",
+          name: "Opus — 視覺呈現、圖表美學與監控介面（Visual & UI）",
+          badge: "核心定位：資訊視覺化 · 互動面板 · 直觀傳達",
+          bCls: "mb-amber",
+          good: "在圖表設計、版面美學、視覺層次與直觀敘事上表現極佳，能把龐雜枯燥的多維實驗數據變成一眼看懂的互動式儀表板與結構圖。",
+          doWhat: "打造即時戰情室與報告：將各輪訓練軌跡、多維度指標量尺（什麼數值算好、什麼算差）與系統狀態清晰呈現，讓人類與主帥能瞬間掌握全局。",
+          warn: "⚠️ 邊界控制：專注於忠實、清晰地呈現數據與系統邏輯，不介入演算法方向的科學裁決與底層訓練排程。",
+        },
+      ],
+      s2Title: "二、規則設計邏輯：先把「什麼能做、什麼絕對不能做」釘死",
+      s2Lead: "如果只告訴 AI「把指標刷高」，它一定會找出最省力的作弊方式。高品質 RSI 的前提，是在系統規則中把允許探索的自由度與絕對禁止的紅線切得一清二楚：",
+      canTitle: "✅ 允許並鼓勵探索的空間（What CAN Be Done）",
+      canItems: [
+        "<strong>改進內部表徵與學習機制</strong>：在輸入輸出介面不變的前提下，優化網路內部資訊流、特徵對齊方式、損失函數結構或梯度分配權重。",
+        "<strong>優化資料抽樣與課程分佈</strong>：調整訓練過程中的困難樣本聚焦比例、起點狀態分佈或環境隨機化強度，提升長尾與抗干擾能力。",
+        "<strong>先做離線診斷探針再動手</strong>：在開啟昂貴的長程訓練前，先對既有權重做跨模組替換測試、逐類別死因統計或梯度分析，拿證據說話。",
+        "<strong>底層條件改變後重驗好點子</strong>：若某個方法早期因其他底層缺陷而失敗，當底層缺陷修復後，允許寫明「改變了哪個前提條件」重新單獨驗證。",
+      ],
+      cantTitle: "🚫 絕對禁止跨越的系統紅線（What CANNOT Be Done）",
+      cantItems: [
+        "<strong>嚴禁觸碰評測器與判定標準</strong>：執行端對評測程式、測試題庫與及格門檻零修改權——絕不允許「解決不了問題就去調寬球門」。",
+        "<strong>嚴禁針對個案微調或挑片（No Cherry-Picking）</strong>：所有測試樣本必須使用完全同一套模型與參數跑到底，禁止依樣本名稱、ID 或特定片段寫死特判邏輯。",
+        "<strong>嚴禁偷渡未來資訊或真實環境拿不到的真值</strong>：嚴格審查時間因果邊界，部署時沒有的資訊，訓練與測試推論通道一律不准偷接。",
+        "<strong>嚴禁單一分支混改多個變因</strong>：一次同時改三四個地方會徹底摧毀因果歸因，就算分數變高也不知道該保留哪一項。",
+        "<strong>嚴禁拿訓練內部的 Loss / Reward 當成績單</strong>：內部損失下降可能只是縮放比例改變，一切好壞只認外部獨立評測結果。",
+      ],
+      s3Title: "三、什麼是真正的 Baseline？如何設計「絕對公平的測試（Fair Test）」？",
+      s3Lead: "很多團隊的 RSI 之所以越改越迷茫，是因為根本沒有乾淨的基準線（Baseline），比較條件更是充滿偏差。公平測試必須同時具備「三層基準錨點」與「五大控制條件」：",
+      baselines: [
+        {
+          k: "ANCHOR 1 · 起點與外部標竿",
+          t: "1. 初始基線與已知標竿（Reference Anchor）",
+          d: "保留最初未改動系統與成熟外部方法在完全同一套題庫上的表現，作為絕對座標系——讓你永遠清楚目前累積了多少真實進步、距離實用門檻還有多遠。",
+        },
+        {
+          k: "ANCHOR 2 · 理論上限尺規",
+          t: "2. 理想資訊上限錨點（Oracle Upper-Bound）",
+          d: "在系統中同時保留一條「給足理想完整資訊」的測試通道當參照尺。透過比對「受限真實輸入」與「理想輸入」的分數落差，能立刻分清楚當前瓶頸是卡在『前端感知資訊不足』還是『底層執行能力不夠』。",
+        },
+        {
+          k: "ANCHOR 3 · 最關鍵的防假象核心",
+          t: "3. 同輪次零改動續訓對照組（Same-Round CTRL）",
+          d: "每當從上一輪贏家往後繼續訓練時，必須同步開一條「完全不改任何程式碼與超參數、原樣繼續跑相同步數」的 CTRL 對照組！只有贏過同輪數 CTRL，才證明新改動真有價值，而不是把「多訓練幾輪的自然進步」誤算在新點子頭上。",
+        },
+      ],
+      fairSubTitle: "確保「絕對公平對決（Fair Test）」的五個工程條件",
+      fairItems: [
+        {
+          t: "① 完全相同的起跑權重與資料切分",
+          d: "同輪所有實驗分支必須從同一個父代權重與同一個隨機數種子出發；訓練與未見驗證資料依原始來源嚴格分組（同源切片或鏡像衍生一律綁在同一側，杜絕變相背題）。",
+        },
+        {
+          t: "② 對等的硬體算力單位與速度記錄",
+          d: "每一組分支分配完全相同規格與數量的計算卡（且確保無其他任務搶占資源），同時記錄每秒更新步數。如果某個改動多了 1% 分數卻慢了 3 倍，成本帳一目了然。",
+        },
+        {
+          t: "③ 壓力測試使用「完全同一組亂數干擾序列」",
+          d: "在測抗干擾能力時，不能讓 A 模型剛好抽到輕微干擾、B 模型抽到極端干擾。所有候選模型必須面對同一組鎖定種子生成的干擾考題，做到真正同場競技。",
+        },
+        {
+          t: "④ 全片跑完、失敗完整保留（杜絕倖存者偏差）",
+          d: "絕不能只統計「成功沒失敗的片段」的平均誤差——否則一個讓難題提早崩潰出局的模型，剩下簡單題的平均誤差反而看起來更低！所有失敗案例必須保留並明確拆解互斥死因。",
+        },
+        {
+          t: "⑤ 過程曲線與終點驗收並重（雙層評測節奏）",
+          d: "只看最後一步會漏掉「前期快但後期崩潰」或「收斂極慢」的現象。中間固定里程碑做快篩看完整成長曲線，關鍵晉級節點做全套深度壓力驗收。",
+        },
+      ],
+      s4Title: "四、好評測指標（Eval Metrics）的設計邏輯：多維度正交制衡",
+      s4Lead: "單一分數一定會被 AI 鑽漏洞（Goodhart 定律）。一套能正確引導 RSI 自我進化的評測面板，必須讓不同維度的指標互相監督、形成閉環：",
+      metricHeaders: ["指標層級", "衡量什麼核心能力", "為什麼在 RSI 中不可或缺（防作弊／防偏科邏輯）"],
+      metricRows: [
+        ["1. 基本完賽率 vs 嚴格精準達標率", "區分「勉強撐完沒崩潰」與「全程誤差控制在嚴格門檻內」兩個檔次", "若只看完賽存活率，模型會學會保守偷懶、站樁不動或大幅偏離目標來換取不死；將排名主軸鎖定在嚴格誤差門檻內的「緊密達標率」，才能逼模型真正把精度做上去。"],
+        ["2. 標準無噪環境 vs 惡劣干擾壓力環境", "同時測試理想乾淨條件下的上限，以及多重環境亂數、雜訊與缺損下的表現（含平均與最差壓力檔）", "只在乾淨環境高分的模型往往極度脆弱（溫室過擬合）；要求標準環境與壓力環境同步提升，才能篩出真正具備實戰韌性的方案。"],
+        ["3. 結構／姿態自然度誤差", "檢查局部細節與整體結構是否自然協調，而非只看粗略中心位置", "防止模型為了湊齊主目標位置，出現局部結構嚴重扭曲、變形或反常動作。"],
+        ["4. 動作／輸出平滑度（超額變化量）", "專門量測「超出參考應有變化量」的多餘高頻抖動與劇烈震盪", "AI 極容易靠高頻微幅亂抖來硬湊即時誤差分數；單獨監控多餘抖動量，能立刻抓出不平滑的病態策略。"],
+        ["5. 即時反應延遲（相位時間差）", "量測輸入信號變化到模型實際跟上的時間落後量", "防止模型靠過度平滑濾波或拖慢反應節拍來討好穩定度指標，確保真正的即時跟隨能力。"],
+        ["6. 主考場與次要過擬合診斷集分離", "主考場負責晉級決策；另掛未見困難集與真實世界原始紀錄作旁路診斷", "清楚認識訓練資料規模的物理邊界：不用超出資料分佈的極端題目當死門檻卡死迭代，但持續監控它們以確保主幹沒有退化成死背題庫。"],
+      ],
+      s5Title: "五、分散式任務派發與嚴密執行秩序（Distributed Dispatch & Order）",
+      s5Lead: "有了對的模型、對的規則與對的評測，最後一塊拼圖是「秩序」。分散式多節點與多代理協作絕不能亂成一團，每一輪都嚴格遵循以下 7 步標準流水線：",
+      steps: [
+        { n: "STEP 1", who: "Astra (Brain)", t: "逐案數據歸因與提出假設", d: "讀取上一輪完整評測明細，拆解失敗樣本屬於哪一類互斥原因；若有疑問先設計低成本離線探針定位真病根，再提出可證偽的改進假設。" },
+        { n: "STEP 2", who: "DeepSeek Flash 1017 (Master)", t: "收斂點子並拍板實驗矩陣", d: "過濾掉過於發散或高風險的改動，將當輪收斂為「1 組零改動對照組 + 數組單一變因假設」，明確分配每組對應的機器與算力槽位。" },
+        { n: "STEP 3", who: "Astra → Master", t: "開跑前紅隊細節複核", d: "針對擬好的規格書做最後一次紅隊挑錯，確認邊界條件、抽樣細節或計算方式沒有潛在偏差，由 Master 定稿鎖定規格。" },
+        { n: "STEP 4", who: "Sol (Workers)", t: "平行實作與早期健康攔截", d: "各路工兵在隔離目錄實作單一變因，核對硬體空閒、驗證訓練與評測推論一致性，並先跑前幾十步確認零異常、速度達標後才正式放行長跑。" },
+        { n: "STEP 5", who: "獨立評測佇列", t: "非同步里程碑快篩與全量驗收", d: "訓練持續不中斷；每存出一個里程碑權重，獨立評測節點自動排隊執行測試，繪製從早期到後期的完整演進軌跡。" },
+        { n: "STEP 6", who: "Opus + 監控服務", t: "即時戰情面板與指標量尺呈現", d: "自動匯總各節點速度、進度與全指標對照表，附上直觀的好壞尺度說明，讓所有異常退化或突破在曲線上無所遁形。" },
+        { n: "STEP 7", who: "DeepSeek Flash 1017 (Master)", t: "嚴格對照裁決與乾淨交接", d: "比對各分支與當輪 CTRL 對照組的全套指標：只有真正勝出且不破護欄的權重才獲選為下一輪唯一新起點；確認舊任務完全釋放資源後，進入下一輪循環。" },
+      ],
+      s6Title: "六、實戰常見卡關情境：這套邏輯如何解開死結？（點擊左側情境）",
+      s6Lead: "當系統在自動迭代中遇到以下典型困境時，這套分工與測試邏輯能直接給出確定性解法：",
+      pitfalls: [
+        {
+          q: "情境 A：訓練到中後期分數突然集體往下掉，該怎麼辦？",
+          h: "拒絕瞎猜學習率——靠「對照組定性」＋「離線模組交叉替換」精準抓鬼",
+          p1: "一般做法遇到後期退化，會開始盲目亂試各種學習率衰減或正則化權重，浪費好幾天算力。在我們的架構裡，第一步先看當輪的【零改動 CTRL 對照組】：如果連 CTRL 也一起退化，馬上就能確定「不是這輪新加的功能寫壞，而是原本的主幹在長程訓練下本來就會失穩」。",
+          p2: "第二步，由 Astra 設計完全不花訓練時間的「模組交叉替換測試」——把退化前表現好的權重與退化後的權重按子模組拆開交叉組合重測，十幾分鐘就能一刀鎖定到底是哪一個子模組被後期梯度拉歪，下一輪直接針對該病根單變因修復。",
+        },
+        {
+          q: "情境 B：智囊模型很聰明，但寫出來的東西太玄或愛亂改系統怎麼辦？",
+          h: "把「高智商發想」與「工程控制權」徹底物理隔離",
+          p1: "像 Astra 這類高智商模型，最大的價值在於它能想到常規工程思維想不到的盲點，但最大的災難就是讓它直接掌管執行——它容易講出過度抽象的術語，甚至自己突發奇想大改底層架構導致失控。",
+          p2: "解法不是不用它，而是「收走它的手，只用它的腦」：規定它只能讀數據交報告，中間強制隔一層頭腦清楚、懂人類語言且守規矩的 DeepSeek Flash 1017 當 Master 做翻譯官與守門員，過濾掉抽風成分，只把合理可驗證的部分寫成具體規格交給 Sol 實作。",
+        },
+        {
+          q: "情境 C：加了一個新模組，某些子項目變超強，但整體該不該留？",
+          h: "堅守「複雜度舉證責任」：沒在核心目標贏過 CTRL 就不進主幹",
+          p1: "自動改進最怕程式碼像滾雪球一樣越疊越厚，最後沒人知道哪幾層有用。因此 Master 選拔下一輪父代時遵循極嚴格的剃刀原則：新加的複雜模組，必須在鎖定的北極星主指標與穩定度上擊敗同輪數的純續訓 CTRL，才有資格成為新主幹。",
+          p2: "如果新模組只在特定子類有效、但讓主幹內部估計變得更雜亂，主帥會冷靜選擇更乾淨的 CTRL 作為下一輪基礎，再把該模組的有效機理拆解得更純粹後另行驗證，確保主幹永遠強健乾淨。",
+        },
+        {
+          q: "情境 D：多台機器同時跑好幾組實驗，怎麼避免算力打架與紀錄混亂？",
+          h: "資源槽位制 ＋ 啟動前檢查 ＋ 獨立旁路戰情室",
+          p1: "分散式執行最怕兩個工兵把任務派到同一張卡上，導致兩邊速度都掉一半、實驗時間完全失準，或是舊程序沒退乾淨吃光記憶體。",
+          p2: "因此所有算力由 Master 統一按固定槽位派發，Sol 工兵啟動前必須先核對硬體空閒狀態，跑完後必須確認舊程序與資源徹底歸零才算結案；同時獨立監控面板即時顯示每組任務的真實推進速度與各階段評測曲線，秩序井然。",
+        },
+      ],
+    },
+    en: {
+      navTitle: "RSI System Design Logic: Model Personalities, Rules, Fair Baselines & Evaluation",
+      nav: ["1. Model Roles & Traits", "2. Rules: Can vs Cannot", "3. Baselines & Fair Test", "4. Eval Metric Logic", "5. Distributed Order", "6. Bottleneck Logic"],
+      langBtn: "切換 繁體中文",
+      hero: {
+        kicker: "RECURSIVE SELF-IMPROVEMENT (RSI) ARCHITECTURE & SYSTEM LOGIC",
+        title: "Why Most RSI Setups Fail: Treating Self-Improvement as an Unconstrained Single-Agent Loop",
+        desc: "A high-performing RSI loop succeeds through deliberate institutional and engineering design rather than luck: (1) understanding the real strengths, quirks, and failure modes of each AI model to decide who acts as Master, who acts as the Brain, who executes code as Workers, and who builds visual interfaces; (2) enforcing explicit rules on what CAN and CANNOT be touched; (3) establishing true Baselines and strictly Fair Tests; and (4) designing orthogonal evaluation metrics backed by orderly distributed execution.",
+        pillars: [
+          { t: "Trait-Matched Model Hierarchy", d: "DeepSeek Flash 1017 lead & set rules, Astra provides high-IQ read-only insights (contained so it can't go erratic), Sol executes math & coding, Opus crafts visual clarity." },
+          { t: "Explicit Can / Cannot Rules", d: "Lock down hard red lines first (no touching evals, no future leaks, no case-specific hacks) before opening the algorithmic search space." },
+          { t: "True Baselines & Fair Tests", d: "Identical parent weights, equal compute units, identical disturbance seeds, plus a mandatory untouched Continuation Control every round." },
+          { t: "Orthogonal Evaluation Matrix", d: "Judge strictly on external performance rather than training loss, balancing accuracy, stress robustness, smoothness, and latency." },
+        ],
+      },
+      s1Title: "1. Understand Each Model's Real Personality: Who Leads, Who Thinks, Who Executes",
+      s1Lead: "Never let a single model do everything. Every model has distinct cognitive strengths and dangerous blind spots — a strong RSI architecture places each model where its strengths compound and its weaknesses are structurally contained:",
+      models: [
+        {
+          cls: "mc-master",
+          name: "DeepSeek Flash 1017 — Master Coordinator & Rule-Maker",
+          badge: "Role: Master Arbiter · Rule Design · Order",
+          bCls: "mb-blue",
+          good: "Crystal-clear understanding of human intent, plainspoken communication, and rock-solid structural discipline. Excels at writing unambiguous rules, organizing distributed task slots, filtering noisy proposals, and making grounded promotion decisions.",
+          doWhat: "Owns global command: translates human goals into strict system rules → extracts actionable value from Brain's analysis → writes clear single-factor specs for Workers → adjudicates final benchmark results.",
+          warn: "⚠️ Boundary: Master governs rules, dispatch, and gating rather than getting buried in low-level coding loops, keeping global state clean and orderly.",
+        },
+        {
+          cls: "mc-brain",
+          name: "Astra — Chief Advisory Brain & Red Team",
+          badge: "Role: High-IQ Diagnosis · Deep Theory · Read-Only",
+          bCls: "mb-purple",
+          good: "Exceptionally high raw intelligence and deep analytical insight. Spots subtle mathematical contradictions, hidden causality leaks, and root causes that other models miss; ruthless at red-teaming experimental designs.",
+          doWhat: "Pure diagnosis and hypothesis generation: dissects failure distributions, designs zero-training mechanistic probes, and proposes falsifiable hypotheses for Master to review.",
+          warn: "🚨 Critical Weakness & Containment Rule: Astra easily slips into overly cryptic jargon ('doesn't speak human') and becomes erratic/uncontrollable if given direct execution authority! Therefore, Astra is strictly sandboxed as a READ-ONLY advisor — never allowed to command Workers or touch production runs directly.",
+        },
+        {
+          cls: "mc-worker",
+          name: "Sol — Math & Coding Execution Workers (Slaves)",
+          badge: "Role: Math Implementation · Solid Coding · Parallel Ops",
+          bCls: "mb-teal",
+          good: "Outstanding hands-on execution in mathematical implementation, algorithm coding, debugging, and running pipelines reliably at speed.",
+          doWhat: "Parallel spec execution: each Worker takes an isolated experiment slot and exact spec from Master, implements the single-factor change cleanly, verifies startup health, and runs automated training & evaluation collection.",
+          warn: "⚠️ Boundary: Workers execute assigned specs faithfully and report ground-truth metrics — zero authority to invent side tweaks, alter experiment scope, or modify evaluation criteria.",
+        },
+        {
+          cls: "mc-visual",
+          name: "Opus — Visualization, UI & Information Aesthetics",
+          badge: "Role: Visual Dashboards · Metric Scales · Clarity",
+          bCls: "mb-amber",
+          good: "Superior sense of visual hierarchy, illustration, layout aesthetics, and human-friendly presentation of complex multi-dimensional telemetry.",
+          doWhat: "Builds live observability & visual guides: turns dense multi-round metrics, trajectories, and good-vs-bad numeric scales into intuitive interfaces so humans see system truth at a glance.",
+          warn: "⚠️ Boundary: Dedicated to clear visual truth and observability; does not intervene in core algorithmic gating or training dispatch.",
+        },
+      ],
+      s2Title: "2. Rule Engineering Logic: Define Exactly What CAN and CANNOT Be Done",
+      s2Lead: "If you give an AI a goal without hard boundaries, it will inevitably take destructive shortcuts. Strong RSI begins by separating the open innovation space from non-negotiable prohibitions:",
+      canTitle: "✅ Open Search Space (What CAN Be Done)",
+      canItems: [
+        "<strong>Improve Internal Representations & Objectives</strong>: Refine internal architecture pathways, feature alignment, auxiliary supervision, loss formulations, or gradient scaling within locked I/O contracts.",
+        "<strong>Optimize Curriculum & Sampling</strong>: Tune hard-case focus ratios, starting-state distributions, or training perturbation schedules to boost tail robustness.",
+        "<strong>Run Offline Mechanistic Probes First</strong>: Perform module-swap tests, per-category failure breakdowns, and gradient diagnostics on saved checkpoints before spending major compute.",
+        "<strong>Re-Test Previously Masked Ideas When Foundations Change</strong>: If an idea failed under a broken baseline component, re-evaluate it cleanly once that underlying defect is repaired — explicitly documenting what condition changed.",
+      ],
+      cantTitle: "🚫 Non-Negotiable Red Lines (What CANNOT Be Done)",
+      cantItems: [
+        "<strong>Zero Edits to the Evaluator or Thresholds</strong>: Execution agents never modify scoring code, benchmark splits, or pass gates — never move the goalposts.",
+        "<strong>Zero Per-Sample Hacks or Cherry-Picking</strong>: Every test case runs under the exact same weights and parameters; tuning by sample ID, filename, or specific window is strictly banned.",
+        "<strong>Zero Future Leakage or Oracle Shortcuts</strong>: Any information unavailable at real deployment time is strictly barred from inference inputs.",
+        "<strong>Zero Multi-Variable Soup in One Branch</strong>: Bundling multiple unrelated changes destroys causal attribution even when scores move.",
+        "<strong>Zero Ranking by Internal Training Loss/Reward</strong>: Internal losses shift whenever weights or normalizers change; only external benchmark evaluation counts.",
+      ],
+      s3Title: "3. What Is a Real Baseline, and How Do You Run a Truly Fair Test?",
+      s3Lead: "Many RSI attempts wander in circles because their baseline is a moving mirage and their comparisons are confounded. Fair testing requires a 3-tier baseline structure and 5 controlled test rules:",
+      baselines: [
+        {
+          k: "ANCHOR 1 · ORIGIN & EXTERNAL REFERENCE",
+          t: "1. Legacy & External Reference Baseline",
+          d: "Preserves scores of the initial system and established external methods on the exact same benchmark, anchoring your absolute progress and remaining gap.",
+        },
+        {
+          k: "ANCHOR 2 · CAPABILITY CEILING",
+          t: "2. Ideal-Information Upper-Bound Anchor",
+          d: "Evaluates an ideal/full-information input route alongside realistic constrained inputs — immediately revealing whether bottlenecks stem from partial observability or core model capacity.",
+        },
+        {
+          k: "ANCHOR 3 · THE ANTI-ILLUSION CORE",
+          t: "3. Same-Round Untouched Continuation Control (CTRL)",
+          d: "Whenever continuing from a winning parent checkpoint, always run one branch with ZERO code or config edits for the exact same additional steps. New ideas only prove their worth by beating same-step CTRL — separating real algorithmic gains from 'simply training longer'.",
+        },
+      ],
+      fairSubTitle: "5 Engineering Conditions Required for a Strictly Fair Test",
+      fairItems: [
+        {
+          t: "① Identical Starting Checkpoint, Seed & Grouped Splits",
+          d: "All branches in a round start from the exact same parent weights and seed; train/unseen splits group source-related or mirrored variants together so nothing leaks across splits.",
+        },
+        {
+          t: "② Equal Compute Quotas & Explicit Speed Accounting",
+          d: "Every candidate receives an identical isolated hardware unit while logging steps/sec and wall-clock hours — exposing trade-offs where tiny score gains cost 3× compute.",
+        },
+        {
+          t: "③ Controlled Identical Disturbance Sequences in Stress Tests",
+          d: "Stress/perturbation evaluations replay the exact same seeded disturbance realizations across all candidates so luck never skews robustness rankings.",
+        },
+        {
+          t: "④ Full-Length Rollouts with Failures Preserved (No Survivorship Bias)",
+          d: "Never compute accuracy only on surviving easy cases — otherwise a model that crashes early on hard cases looks artificially accurate on the remainder! Keep all failures and log mutually exclusive failure causes.",
+        },
+        {
+          t: "⑤ Trajectory Screening + Gate Confirmation Cadence",
+          d: "Intermediate checkpoints run fast screens to reveal learning speed and late-stage stability, while promotion gates require full multi-profile stress confirmation.",
+        },
+      ],
+      s4Title: "4. Good Evaluation Metric Logic: Orthogonal Checks & Balances",
+      s4Lead: "Any single scalar metric will eventually be gamed (Goodhart's Law). A strong RSI evaluation matrix pairs a clear primary target with orthogonal guardrails:",
+      metricHeaders: ["Metric Layer", "What Capability It Measures", "Why RSI Needs It (Anti-Gaming & Balance Logic)"],
+      metricRows: [
+        ["1. Completion Survival vs. Strict Tight Accuracy", "Separates 'barely surviving to the end' from 'staying within tight error bounds throughout'", "Optimizing survival alone breeds overly conservative behavior that drifts off-target; ranking by strict tight accuracy forces true precision."],
+        ["2. Clean Nominal vs. Adversarial Stress (Mean & Worst)", "Measures both clean capability ceiling and resilience under harsh perturbations, noise, and dropouts", "Prevents fragile 'greenhouse' overfitting; candidates must advance both clean performance and worst-case stress resilience."],
+        ["3. Structural / Orientation Fidelity", "Checks fine-grained structural alignment rather than coarse center error alone", "Catches degenerate solutions that hit coarse targets via unnatural structural distortion."],
+        ["4. Excess Smoothness / Anti-Jitter", "Measures per-step output variation *exceeding* reference motion", "Blocks policies from gaming instantaneous tracking metrics via high-frequency chatter or oscillation."],
+        ["5. Phase / Response Latency", "Measures time lag between input changes and actual model response", "Prevents gaming smoothness via sluggish over-smoothing, guaranteeing crisp real-time responsiveness."],
+        ["6. Primary Promotion Gate vs. Secondary Overfit Monitors", "Uses core benchmark for gating while tracking unseen & real-world replay panels", "Respects dataset scale realistically without losing sight of out-of-distribution generalization."],
+      ],
+      s5Title: "5. Distributed Task Dispatch & Disciplined Execution Order",
+      s5Lead: "With specialized models, clear rules, and fair metrics in place, distributed execution runs like clockwork through a strict 7-step cycle each round:",
+      steps: [
+        { n: "STEP 1", who: "Astra (Brain)", t: "Per-Case Failure Attribution & Hypotheses", d: "Dissects prior-round failures into mutually exclusive causes; runs offline mechanistic probes when needed and proposes falsifiable fixes." },
+        { n: "STEP 2", who: "DeepSeek Flash 1017 (Master)", t: "Filter Ideas & Lock Parallel Matrix", d: "Translates high-value insights into plain engineering specs: 1 untouched CTRL + orthogonal single-factor branches mapped to dedicated compute slots." },
+        { n: "STEP 3", who: "Astra → Master", t: "Pre-Launch Red-Team Detail Check", d: "Reviews the draft spec to catch subtle implementation details that could confound experimental meaning before locking." },
+        { n: "STEP 4", who: "Sol (Workers)", t: "Parallel Coding & Early Health Gate", d: "Implements isolated diffs, verifies idle hardware & train/eval parity, and confirms clean loss/speed over initial steps before full-length runs." },
+        { n: "STEP 5", who: "Dedicated Eval Queue", t: "Asynchronous Milestone Evaluation", d: "Training runs uninterrupted while dedicated evaluation workers score each saved milestone across clean and stress suites." },
+        { n: "STEP 6", who: "Opus + Telemetry", t: "Live Visual Matrix & Metric Scales", d: "Streams live throughput, milestone curves, and clear good-vs-bad scale guides onto a unified dashboard." },
+        { n: "STEP 7", who: "DeepSeek Flash 1017 (Master)", t: "Controlled Verdict & Clean Handoff", d: "Compares every branch against same-step CTRL across all guardrails, promotes the single clean winner, verifies resource release, and starts the next round." },
+      ],
+      s6Title: "6. Solving Classic RSI Deadlocks in Practice (Click Scenarios on Left)",
+      s6Lead: "See how this combination of model roles, fair baselines, and mechanistic logic resolves common self-improvement bottlenecks:",
+      pitfalls: [
+        {
+          q: "Scenario A: Performance suddenly regresses in late training across runs",
+          h: "Don't Guess Learning Rates — Use CTRL + Offline Module-Swap Surgery",
+          p1: "Naive loops waste days guessing LR schedules when late training degrades. Here, checking same-round CTRL immediately tells us whether our new feature broke training or the underlying trunk inherently destabilizes over long horizons.",
+          p2: "Next, Astra designs a 15-minute zero-training probe swapping individual sub-modules between pre-regression and post-regression checkpoints — isolating the exact failing component before a single new training job is launched.",
+        },
+        {
+          q: "Scenario B: Your smartest reasoning model writes cryptic specs or goes rogue",
+          h: "Physically Separate 'High-IQ Ideation' from 'Operational Command'",
+          p1: "Models like Astra bring extraordinary theoretical depth, but giving them direct shell/dispatch power often leads to over-engineered abstractions, cryptic communication, and erratic changes.",
+          p2: "Keeping Astra strictly read-only while putting DeepSeek Flash 1017 in charge as Master captures 100% of Astra's analytical brilliance while filtering out erratic impulses before Sol ever touches code.",
+        },
+        {
+          q: "Scenario C: A complex new head helps one sub-slice, should it enter the trunk?",
+          h: "Enforce Burden of Proof Against CTRL to Prevent Codebase Bloat",
+          p1: "Without discipline, automated loops accumulate layers of marginal complexity until nothing is maintainable. Master enforces a strict rule: added complexity only enters the main trunk if it beats same-step CTRL on the core objective without degrading calibration or guardrails.",
+          p2: "If CTRL achieves cleaner overall performance, CTRL becomes the next parent while the promising sub-mechanism is refined cleanly — keeping the trunk lean and compounding.",
+        },
+        {
+          q: "Scenario D: Distributed jobs collide or distort speed comparisons",
+          h: "Slot-Based Resource Mapping + Preflight Checks + Clean Release",
+          p1: "Unkempt subagents often double-book GPUs or leave zombie processes behind, ruining throughput metrics and stalling runs.",
+          p2: "Master assigns explicit hardware slots up front, Sol workers verify clean idle state before launch and full memory release upon completion, and live telemetry continuously audits progress.",
+        },
+      ],
+    },
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+  ));
+
+  function renderDiagram() {
+    const zh = lang === "zh";
+    const L = zh ? {
+      human: "人類設計者 (目標定義 · 資源授權 · 最終監督)",
+      master: "DeepSeek Flash 1017 — Master 總指揮",
+      masterSub: "懂人話 · 立嚴格規則 · 翻譯規格 · 維持派工與晉級秩序",
+      brain: "Astra — Brain 科學智囊",
+      brainSub: "高智商深層洞察 · 紅隊挑錯 (唯讀隔離，防抽風失控)",
+      worker: "Sol — Workers 平行實幹工兵",
+      workerSub: "數學落地 · 精準寫碼 · 獨立槽位平行執行",
+      judge: "獨立公平評測體系 + Opus 視覺化戰情面板",
+      judgeSub: "三層 Baseline 對照 · 多維護欄指標 · 直觀量尺與軌跡呈現",
+      a1: "深度診斷 & 破局點子",
+      a2: "過濾轉化為清晰單變因規格",
+      a3: "提交各里程碑候選模型",
+      a4: "公平對決數據 & 視覺化總覽",
+      ban1: "嚴禁 Astra 直接控場或改生產環境",
+      ban2: "嚴禁執行端觸碰評測標準",
+    } : {
+      human: "Human Architect (Goal Definition · Resource Allocation · Oversight)",
+      master: "DeepSeek Flash 1017 — Master Coordinator",
+      masterSub: "Clear intent · Writes rules · Translates specs · Keeps order",
+      brain: "Astra — Advisory Brain",
+      brainSub: "High-IQ deep insight & Red-Team (Read-only sandboxed)",
+      worker: "Sol — Parallel Execution Workers",
+      workerSub: "Strong math & coding execution across isolated slots",
+      judge: "Fair Evaluation Harness + Opus Visual Telemetry",
+      judgeSub: "3-Tier Baselines · Orthogonal Guardrails · Clear Visual Scales",
+      a1: "Deep Diagnosis & Ideas",
+      a2: "Filtered Clear Specs",
+      a3: "Milestone Candidates",
+      a4: "Fair Scores & Visual Curves",
+      ban1: "NO direct Astra execution control",
+      ban2: "NO worker edits to Evaluator",
+    };
+
+    $("archDiagram").innerHTML = `
+      <svg viewBox="0 0 1120 350" style="width:100%;height:auto;min-width:780px;display:block;">
+        <defs>
+          <marker id="mBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+          </marker>
+          <marker id="mPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+          </marker>
+          <marker id="mTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+          </marker>
+        </defs>
+
+        <rect x="330" y="10" width="460" height="50" rx="10" fill="#0f172a"/>
+        <text x="560" y="40" text-anchor="middle" fill="#5eead4" font-size="13.5" font-weight="800">${esc(L.human)}</text>
+
+        <rect x="20" y="114" width="328" height="88" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/>
+        <text x="184" y="146" text-anchor="middle" fill="#4c1d95" font-size="14.2" font-weight="800">${esc(L.brain)}</text>
+        <text x="184" y="170" text-anchor="middle" fill="#5b21b6" font-size="11.6">${esc(L.brainSub)}</text>
+
+        <rect x="396" y="114" width="328" height="88" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2.5"/>
+        <text x="560" y="146" text-anchor="middle" fill="#1e3a8a" font-size="14.2" font-weight="800">${esc(L.master)}</text>
+        <text x="560" y="170" text-anchor="middle" fill="#1e40af" font-size="11.6">${esc(L.masterSub)}</text>
+
+        <rect x="772" y="114" width="328" height="88" rx="10" fill="#f0fdfa" stroke="#0f766e" stroke-width="2"/>
+        <text x="936" y="146" text-anchor="middle" fill="#134e4a" font-size="14.2" font-weight="800">${esc(L.worker)}</text>
+        <text x="936" y="170" text-anchor="middle" fill="#115e59" font-size="11.6">${esc(L.workerSub)}</text>
+
+        <rect x="300" y="256" width="520" height="80" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+        <text x="560" y="286" text-anchor="middle" fill="#92400e" font-size="14.2" font-weight="800">${esc(L.judge)}</text>
+        <text x="560" y="311" text-anchor="middle" fill="#b45309" font-size="11.8">${esc(L.judgeSub)}</text>
+
+        <line x1="560" y1="60" x2="560" y2="110" stroke="#1d4ed8" stroke-width="2" marker-end="url(#mBlue)"/>
+        <line x1="348" y1="152" x2="392" y2="152" stroke="#6d28d9" stroke-width="2.2" marker-end="url(#mPurple)"/>
+        <text x="370" y="140" text-anchor="middle" fill="#6d28d9" font-size="10.8" font-weight="700">${esc(L.a1)}</text>
+
+        <line x1="724" y1="152" x2="768" y2="152" stroke="#1d4ed8" stroke-width="2.2" marker-end="url(#mBlue)"/>
+        <text x="746" y="140" text-anchor="middle" fill="#1d4ed8" font-size="10.8" font-weight="700">${esc(L.a2)}</text>
+
+        <path d="M 936 202 L 936 296 L 824 296" fill="none" stroke="#0f766e" stroke-width="2.2" marker-end="url(#mTeal)"/>
+        <text x="928" y="246" text-anchor="end" fill="#0f766e" font-size="11" font-weight="700">${esc(L.a3)}</text>
+
+        <line x1="560" y1="256" x2="560" y2="206" stroke="#1d4ed8" stroke-width="2.2" marker-end="url(#mBlue)"/>
+        <text x="646" y="236" text-anchor="middle" fill="#1e40af" font-size="11" font-weight="700">${esc(L.a4)}</text>
+
+        <path d="M 300 296 L 184 296 L 184 206" fill="none" stroke="#6d28d9" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#mPurple)"/>
+
+        <path d="M 184 114 Q 560 68 936 114" fill="none" stroke="#e11d48" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <rect x="435" y="75" width="250" height="21" rx="5" fill="#ffe4e6" stroke="#fda4af"/>
+        <text x="560" y="90" text-anchor="middle" fill="#be123c" font-size="10.8" font-weight="800">✕ ${esc(L.ban1)}</text>
+
+        <rect x="832" y="306" width="248" height="21" rx="5" fill="#ffe4e6" stroke="#fda4af"/>
+        <text x="956" y="321" text-anchor="middle" fill="#be123c" font-size="10.8" font-weight="800">✕ ${esc(L.ban2)}</text>
+      </svg>
+    `;
+  }
+
+  let round = JSON.parse(document.getElementById("embedded-round").textContent);
+  let roundError = "";
+  function drawRound() {
+    const zh = lang === "zh";
+    $("round-title").textContent = zh ? "實驗進度與結果" : "Experiment progress and results";
+    $("round-label").textContent = zh ? "開啟實驗輸出 round.json" : "Open a round.json result";
+    const panel = $("round-data");
+    panel.replaceChildren();
+    function add(tag, value, root = panel) {
+      const node = document.createElement(tag);
+      node.textContent = value;
+      root.append(node);
+      return node;
+    }
+    if (roundError) add("p", roundError);
+    if (!round) return;
+    add("h3", round.goal);
+    add("p", [round.status, round.base, round.decision?.selection, round.decision?.reason].filter(Boolean).join(" · "));
+    if (round.primary) add("p", round.primary + (zh ? "（越高越好），同輪 CTRL 最低改善幅度 " : " (higher is better), minimum same-round gain ") + round.min_gain);
+    if (round.visual_summary) add("p", round.visual_summary);
+    const wrap = add("div", ""); wrap.className = "table-scroll";
+    const table = add("table", "", wrap); table.className = "eval-table";
+    const head = add("tr", "", table.createTHead());
+    for (const label of (zh ? ["分支","步數","考場","平均","最差","護欄"] :
+                         ["Branch","Step","Set","Mean","Worst","Guardrails"])) add("th", label, head);
+    const body = table.createTBody();
+    for (const [arm, steps] of Object.entries(round.arms)) {
+      for (const [step, sample] of Object.entries(steps)) {
+        for (const [group, value] of Object.entries(sample.metrics)) {
+          const tr = body.insertRow();
+          for (const v of [arm, step, group, value.mean.toFixed(4), value.worst.toFixed(4),
+                           sample.violations.join(", ") || "✓"]) add("td", v, tr);
+        }
+      }
+    }
+    for (const [arm, steps] of Object.entries(round.arms)) {
+      for (const [step, sample] of Object.entries(steps)) {
+        for (const row of sample.cases || []) if (!row.completed) add("p", [arm, step, row.id, row.cause].join(" · "));
+      }
+    }
+    for (const [arm, message] of Object.entries(round.errors || {})) add("p", arm + " · " + message);
+    const events = add("ol", "");
+    for (const e of round.events.slice(-12)) add("li", e.role + " · " +
+      (typeof e.message === "string" ? e.message : JSON.stringify(e.message)), events);
+  }
+  function receive(raw) {
+    if (typeof raw?.goal !== "string" || !Array.isArray(raw.events) || !raw.arms) throw Error("Invalid round.json");
+    round = raw; roundError = ""; drawRound();
+  }
+  $("round-file").onchange = async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    try { receive(JSON.parse(await file.text())); }
+    catch (e) { round = null; roundError = e.message; drawRound(); }
+  };
+  if (location.protocol.startsWith("http") && new URLSearchParams(location.search).has("live")) {
+    const poll = async () => {
+      try {
+        const res = await fetch("round.json", {cache:"no-store"});
+        if (!res.ok) throw Error("HTTP " + res.status);
+        receive(await res.json());
+      } catch (e) { round = null; roundError = e.message; drawRound(); }
+      if (!round || !["completed", "blocked"].includes(round.status)) setTimeout(poll, 3000);
+    };
+    poll();
+  }
+
+  function renderAll() {
+    const c = DATA[lang];
+    drawRound();
+    document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
+    document.title = c.navTitle;
+    $("navTitle").textContent = c.navTitle;
+    c.nav.forEach((t, i) => { $("nav" + (i + 1)).textContent = t; });
+    $("btnLang").textContent = c.langBtn;
+
+    $("heroSec").innerHTML = `
+      <span class="hero-kicker">${esc(c.hero.kicker)}</span>
+      <h1>${esc(c.hero.title)}</h1>
+      <p>${esc(c.hero.desc)}</p>
+      <div class="pillar-strip">
+        ${c.hero.pillars.map((p) => `
+          <div class="p-card">
+            <strong>${esc(p.t)}</strong>
+            <span>${esc(p.d)}</span>
+          </div>
+        `).join("")}
+      </div>
+    `;
+
+    // Section 1: Models
+    $("s1Title").textContent = c.s1Title;
+    $("s1Lead").textContent = c.s1Lead;
+    renderDiagram();
+    $("modelGrid").innerHTML = c.models.map((m) => `
+      <div class="m-card ${m.cls}">
+        <div class="m-head">
+          <h3 class="m-title">${esc(m.name)}</h3>
+          <span class="m-badge ${m.bCls}">${esc(m.badge)}</span>
+        </div>
+        <div class="m-block">
+          <strong>${lang === "zh" ? "模型天賦與性格特質：" : "Model Strengths & Personality:"}</strong>
+          <p>${esc(m.good)}</p>
+        </div>
+        <div class="m-block">
+          <strong>${lang === "zh" ? "在系統中的具體任務：" : "Assigned System Responsibilities:"}</strong>
+          <p>${esc(m.doWhat)}</p>
+        </div>
+        <div class="m-warn">${esc(m.warn)}</div>
+      </div>
+    `).join("");
+
+    // Section 2: Rules
+    $("s2Title").textContent = c.s2Title;
+    $("s2Lead").textContent = c.s2Lead;
+    $("rulesGrid").innerHTML = `
+      <div class="rule-box can">
+        <h3>${esc(c.canTitle)}</h3>
+        <ul class="rule-list">${c.canItems.map((x) => `<li>${x}</li>`).join("")}</ul>
+      </div>
+      <div class="rule-box cant">
+        <h3>${esc(c.cantTitle)}</h3>
+        <ul class="rule-list">${c.cantItems.map((x) => `<li>${x}</li>`).join("")}</ul>
+      </div>
+    `;
+
+    // Section 3: Baselines & Fair Test
+    $("s3Title").textContent = c.s3Title;
+    $("s3Lead").textContent = c.s3Lead;
+    $("baselineCards").innerHTML = c.baselines.map((b) => `
+      <div class="logic-card">
+        <div class="kicker">${esc(b.k)}</div>
+        <h3>${esc(b.t)}</h3>
+        <p>${esc(b.d)}</p>
+      </div>
+    `).join("");
+    $("fairSubTitle").textContent = c.fairSubTitle;
+    $("fairGrid").innerHTML = c.fairItems.map((f) => `
+      <div class="fair-item">
+        <h4>${esc(f.t)}</h4>
+        <p>${esc(f.d)}</p>
+      </div>
+    `).join("");
+
+    // Section 4: Eval Metrics
+    $("s4Title").textContent = c.s4Title;
+    $("s4Lead").textContent = c.s4Lead;
+    $("metricTableWrap").innerHTML = `
+      <table class="eval-table">
+        <thead>
+          <tr>${c.metricHeaders.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>
+        </thead>
+        <tbody>
+          ${c.metricRows.map((r) => `
+            <tr>
+              <td style="width:24%;font-weight:800;color:var(--ink);">${esc(r[0])}</td>
+              <td style="width:28%;color:var(--ink-soft);">${esc(r[1])}</td>
+              <td style="background:#f8fafc;color:var(--ink-soft);">${esc(r[2])}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    `;
+
+    // Section 5: Execution Order
+    $("s5Title").textContent = c.s5Title;
+    $("s5Lead").textContent = c.s5Lead;
+    $("orderSteps").innerHTML = c.steps.map((s) => `
+      <div class="o-step">
+        <span class="o-num">${esc(s.n)}</span>
+        <span class="o-owner">${esc(s.who)}</span>
+        <h4>${esc(s.t)}</h4>
+        <p>${esc(s.d)}</p>
+      </div>
+    `).join("");
+
+    // Section 6: Pitfalls
+    $("s6Title").textContent = c.s6Title;
+    $("s6Lead").textContent = c.s6Lead;
+    $("pitfallTabs").innerHTML = c.pitfalls.map((p, i) => `
+      <button class="c-btn ${activePitfall === i ? "active" : ""}" data-p="${i}" aria-pressed="${activePitfall === i}" aria-controls="pitfallDetail" type="button">${esc(p.q)}</button>
+    `).join("");
+    $("pitfallTabs").querySelectorAll(".c-btn").forEach((btn) => {
+      btn.onclick = () => { activePitfall = Number(btn.dataset.p); renderAll(); $("pitfallTabs").querySelector('[aria-pressed="true"]').focus(); };
+    });
+    const curP = c.pitfalls[activePitfall];
+    $("pitfallDetail").innerHTML = `
+      <h3>${esc(curP.h)}</h3>
+      <p>${esc(curP.p1)}</p>
+      <p style="margin-bottom:0;">${esc(curP.p2)}</p>
+    `;
+  }
+
+  $("btnLang").onclick = () => {
+    lang = lang === "zh" ? "en" : "zh";
+    renderAll();
+  };
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

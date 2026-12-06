@@ -120,6 +120,10 @@ _dist = Path("web/dist")
 if _dist.exists():
     app.mount("/assets", StaticFiles(directory=str(_dist / "assets")), name="assets")
 
+    @app.get("/rsi-architecture.html", include_in_schema=False)
+    async def architecture():
+        return FileResponse(_dist / "rsi-architecture.html")
+
     @app.get("/{full_path:path}")
     async def spa(full_path: str):
         if full_path.startswith("api"):

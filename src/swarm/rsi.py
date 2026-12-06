@@ -172,7 +172,7 @@ async def _loop(
     try:
         drafts = None
         if suggest:
-            lead = await pool.acquire("lead", key, "lead:plan", model=settings.strategist_model, project=PROJECT)
+            lead = await pool.acquire("lead", key, "lead:plan", model=f"deepseek:{settings.lead_model}", project=PROJECT)
             try:
                 drafts = await strategy.propose(goal)
             finally:

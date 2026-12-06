@@ -57,6 +57,7 @@ function TopBar() {
       <nav className="nav" aria-label="Main navigation">
         <NavLink to="/" end>Dashboard</NavLink>
         <NavLink to="/fleet">Fleet</NavLink>
+        <a href="/rsi-architecture.html">RSI architecture</a>
         <select className="project-switch" aria-label="Open project"
           value={options.find(p => pathname === p.path || pathname.startsWith(p.path + "/"))?.path ?? ""}
           onChange={e => { if (e.target.value) navigate(e.target.value + "#fleet-topology"); }}>

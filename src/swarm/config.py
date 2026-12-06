@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     red_team_policy: str = "majority"  # any | majority
 
     # ── model routing ────────────────────────────────────────────────
+    anthropic_api_key: str = ""
+    visual_opus_model: str = ""
+    lead_model: str = "deepseek-flash"
     strategist_backend: str = "codex"  # codex | deepseek
     strategist_model: str = "gpt-6.2-sol"
     strategist_effort: str = "high"

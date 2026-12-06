@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import codex_llm, evolution, llm, repair_memory
+from . import evolution, llm, repair_memory
 from .config import settings
 from .events import bus
 from .db import Session, lock_project
@@ -43,22 +43,13 @@ async def propose(goal: str) -> list[WorkDraft] | None:
         "activity as success, or declare a generic test gate true proof of product acceptance. "
         "Set gate_accept false on every item. This is a finite roadmap, not a stream of speculative chores."
     )
-    try:
-        if settings.strategist_backend == "codex":
-            result = await codex_llm.structured(
-                DraftRoadmap, prompt, goal, model=settings.strategist_model,
-                effort=settings.strategist_effort, timeout=35,
-            )
-        elif llm.llm_available():
-            async with asyncio.timeout(35):
-                result = await llm.structured(DraftRoadmap, prompt, goal)
-        else:
-            return None
-        plan = [x.model_copy(update={"gate_accept": False}) for x in result.milestones]
-        _validate(plan)
-        return plan
-    except Exception:
-        return None
+    if not llm.llm_available():
+        raise ValueError("Lead planning requires a configured DeepSeek API key")
+    async with asyncio.timeout(90):
+        result = await llm.structured(DraftRoadmap, prompt, goal, model=settings.lead_model)
+    plan = [x.model_copy(update={"gate_accept": False}) for x in result.milestones]
+    _validate(plan)
+    return plan
 
 
 class BlockerDraft(BaseModel):

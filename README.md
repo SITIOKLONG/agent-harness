@@ -16,6 +16,8 @@ This repository is the **engine**. Each target project supplies a tiny contract
 (`.swarm/manifest.yaml`, `.swarm/verify.sh`, `AGENTS.md`); adding a new project does not change
 the engine.
 
+For a manually launched external research experiment with a same-round control, see [Operator-run research experiments](docs/OPERATOR_ROUNDS.md).
+
 ## What is in the box
 
 - **LangGraph state machine** with five roles: strategist, builder, deterministic verifier,

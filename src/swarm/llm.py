@@ -15,9 +15,9 @@ def llm_available() -> bool:
     return bool(settings.deepseek_api_key)
 
 
-def get_llm(temperature: float = 0.2) -> ChatOpenAI:
+def get_llm(temperature: float = 0.2, *, model: str | None = None) -> ChatOpenAI:
     return ChatOpenAI(
-        model=settings.deepseek_model,
+        model=model or settings.deepseek_model,
         base_url=settings.deepseek_base_url,
         api_key=settings.deepseek_api_key,
         temperature=temperature,
@@ -26,8 +26,8 @@ def get_llm(temperature: float = 0.2) -> ChatOpenAI:
     )
 
 
-async def structured(schema: type[BaseModel], system: str, user: str, temperature: float = 0.2):
-    llm = get_llm(temperature)
+async def structured(schema: type[BaseModel], system: str, user: str, temperature: float = 0.2, *, model: str | None = None):
+    llm = get_llm(temperature, model=model) if model else get_llm(temperature)
     return await llm.with_structured_output(schema).ainvoke(
         [SystemMessage(content=system), HumanMessage(content=user)]
     )

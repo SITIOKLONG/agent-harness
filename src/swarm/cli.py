@@ -29,6 +29,13 @@ def main() -> int:
     run.add_argument("--project", required=True)
     run.add_argument("--goal", required=True)
 
+    research = sub.add_parser(
+        "research-round", help="run one isolated, operator-approved external experiment"
+    )
+    research.add_argument("protocol", type=Path)
+    research.add_argument("--out", type=Path, required=True)
+    research.add_argument("--continue-from", type=Path, help="previous completed round.json")
+
     sub.add_parser("serve", help="start the API + dashboard")
     sub.add_parser("info", help="list profiles")
     install = sub.add_parser("bootstrap", help="install an independent harness in a Git project")
@@ -41,6 +48,42 @@ def main() -> int:
     audit.add_argument("--run-id", help="limit the audit to one claimed run")
 
     args = parser.parse_args()
+
+    if args.cmd == "research-round":
+        from .research_round import Round, aggregate_results, digest, execute
+
+        try:
+            spec = Round.model_validate_json(args.protocol.read_text())
+            directory = args.protocol.resolve().parent
+            for key in ("repo", "checkpoint", "reference", "oracle", "train_split", "eval_split"):
+                setattr(spec, key, (directory / getattr(spec, key)).resolve())
+            previous = None
+            if args.continue_from:
+                prior = json.loads(args.continue_from.read_text())
+                if prior.get("status") != "completed" or prior.get(
+                    "origin", prior["project"]
+                ) != str(spec.repo):
+                    raise ValueError(
+                        "Continuation must come from a completed round of this project"
+                    )
+                handoff = prior["handoff"]
+                if digest(Path(handoff["checkpoint"])) != handoff["sha256"]:
+                    raise ValueError("Previous winning checkpoint changed")
+                spec.repo, spec.revision, spec.checkpoint = (
+                    Path(handoff["repo"]),
+                    handoff["revision"],
+                    Path(handoff["checkpoint"]),
+                )
+                previous = {
+                    key: prior.get(key)
+                    for key in ("project", "origin", "goal", "base", "decision", "errors")
+                }
+                previous["measurements"] = aggregate_results(prior)
+            result = asyncio.run(execute(spec, args.out, previous=previous))
+            print(json.dumps(result["handoff"], indent=2))
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            parser.exit(1, f"{exc}\n")
+        return 0
 
     if args.cmd == "bootstrap":
         from .install import bootstrap
