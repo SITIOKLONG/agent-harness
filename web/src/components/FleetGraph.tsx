@@ -1,5 +1,5 @@
 import { mergeFleetEvents } from "./fleetData";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AgentSlot } from "../types";
 import { eventKey, formatClock, runUrl, short, type FleetInstance } from "./fleetData";
 import { fleetSeats, type FleetSeat, type SeatGroup, type SeatHandoff } from "./fleetSeats";
@@ -70,8 +70,24 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(root); observer.observe(from); observer.observe(to);
+    root.querySelectorAll(".fleet-role-desk").forEach(desk => observer.observe(desk));
     return () => observer.disconnect();
   }, [group.seats.map(s => s.id).join("|"), selection?.key]);
+
+  function routeList(routes: SeatHandoff[]) {
+    if (!routes.length) return null;
+    return <ul className="fleet-map-routes" aria-label="Outgoing message routes">
+      {routes.map(route => <li className="fleet-track" key={route.key} data-tone={route.historical ? "old" : "recent"}>
+        <button type="button" className="fleet-edge" data-from-seat={route.from.id} data-to-seat={route.to.id}
+          data-from-kind={route.from.kind} data-to-kind={route.to.kind} aria-pressed={selection?.key === route.key}
+          aria-label={`${direction(route)}, ${route.events.length} messages`} onClick={() => onRoute(route.key)}>
+          <span className="fleet-route-direction">{direction(route)}</span>
+          <span className="fleet-route-count" title="Message count">{route.events.length}</span>
+          <span className="fleet-route-preview">{short(route.events[0].message, 85)}</span>
+        </button>
+      </li>)}
+    </ul>;
+  }
 
   return <div className="fleet-scene fleet-desk-map" ref={scene}>
     {selection && curve && <svg className="fleet-wires" aria-hidden="true"><g style={{ color: "var(--cyan)" }}>
@@ -79,19 +95,21 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
         <animateMotion path={curve} dur="3s" repeatCount="indefinite" /></circle></g></svg>}
     {desks.map(desk => {
       const seats = group.seats.filter(s => s.kind === "seat" && deskOf(s) === desk.key);
+      const sent = group.routes.filter(route => deskOf(route.from) === desk.key);
       const hasEndpoint = group.routes.some(r => deskOf(r.from) === desk.key || deskOf(r.to) === desk.key);
       if (!seats.length && !hasEndpoint && desk.key !== "verifier") return null;
       return <div className="fleet-role-desk" data-desk={desk.key} data-tone={desk.tone} key={desk.key}
         style={{ gridArea: desk.key }}>
         {desk.key === "verifier" && <div className="fleet-checker-disc" aria-hidden="true">VERIFY</div>}
         <div className="fleet-desk-kicker">{desk.name}</div>
-        {seats.map(seat => <button type="button" className="fleet-seat fleet-map-seat" key={seat.id}
+        {seats.map(seat => <Fragment key={seat.id}><button type="button" className="fleet-seat fleet-map-seat"
           data-seat-id={seat.id} data-seat-kind={seat.kind} data-seat-role={seat.role}
           data-seat-name={seat.label} data-seat-state={seat.status} aria-pressed={selectedSeat === seat.id}
           aria-label={`Show activity for ${seat.label}`} onClick={() => onSeat(seat.id)}>
           <strong><span aria-hidden="true" />{seat.label}</strong>
           <small title={seat.node || seatPhase(seat)}>{seatPhase(seat)}{seat.status === "working" && seat.node && ` · ${seat.node}`}</small>
-        </button>)}
+        </button>{routeList(sent.filter(route => route.from.id === seat.id))}</Fragment>)}
+        {routeList(sent.filter(route => !seats.some(seat => route.from.id === seat.id)))}
       </div>;
     })}
     {activity && <button className="fleet-map-message" type="button" onClick={() => onRoute(activity.key)}>
@@ -170,6 +188,9 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
                         : instance.status === "disabled" ? "Disabled"
                           : active.length ? `${active.length} active run${active.length === 1 ? "" : "s"}` : "No active runs"}
                     </span>
+                    {group.routes.length > 0 && <span className="fleet-route-total">
+                      {group.routes.length} message {group.routes.length === 1 ? "route" : "routes"}
+                    </span>}
                     {showOrder && active.slice(0, 1).map((run) => <a className="fleet-current-order" href={instance && runUrl(instance, run.id)} key={run.id}>
                       {short(run.goal, 140) || run.status.replace(/_/g, " ")}
                     </a>)}
@@ -181,17 +202,7 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
                     selectedSeat={selectedSeat} selection={group.routes.find(r => r.key === selected)}
                     onSeat={id => { setSelected(null); setSelectedSeat(selectedSeat === id ? null : id); }}
                     onRoute={openRoute} />}
-                  {group.routes.length > 0 && <details className="fleet-map-routes">
-                    <summary>All message routes ({group.routes.length})</summary>
-                    <ul>{group.routes.map(route => <li className="fleet-track" key={route.key}
-                      data-tone={route.historical ? "old" : "recent"}>
-                      <button type="button" className="fleet-edge" data-from-seat={route.from.id} data-to-seat={route.to.id}
-                        data-from-kind={route.from.kind} data-to-kind={route.to.kind}
-                        aria-pressed={focus?.key === route.key} onClick={() => openRoute(route.key)}>
-                        {direction(route)} · {route.events.length}
-                      </button>
-                    </li>)}</ul>
-                  </details>}
+
                 </article>
               );
             })}

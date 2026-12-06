@@ -133,7 +133,7 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             })()""")
             await until("!!document.querySelector('#fleet-topology .fleet-map-message')")
             assert await js(wires) == 0
-            assert not await js("document.querySelector('#fleet-topology .fleet-map-routes').open")
+            assert await js("document.querySelectorAll('#fleet-topology .fleet-role-desk .fleet-edge').length === document.querySelectorAll('#fleet-topology .fleet-edge').length")
             await shot("project-default-layout.png")
 
             await js("document.querySelector('#fleet-topology .fleet-map-message').click()")
@@ -143,8 +143,6 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             await shot("project-one-handoff.png")
             await js(f"{detail}.querySelector('button').click()")
             assert await js(wires) == 0
-            await js("document.querySelector('#fleet-topology .fleet-map-routes summary').click()")
-            assert await js("document.querySelector('#fleet-topology .fleet-map-routes').open")
             for event in working:
                 endpoints = json.dumps([event["data"]["from_seat_id"], event["data"]["to_seat_id"]])
                 route = f"""[...document.querySelectorAll('#fleet-topology .fleet-edge')].find(edge => {{
@@ -194,7 +192,6 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
         assert await js("document.querySelectorAll('[aria-label=\"Fleet topology canvas\"]').length") == 1
         assert await js(wires) == 0
         assert await js("document.querySelectorAll('.fleet-map-message').length") == 2
-        assert await js("document.querySelectorAll('.fleet-map-routes[open]').length") == 0
         ids = await js("[...document.querySelectorAll('[data-instance]')].map(x => x.dataset.instance)")
         assert ids == [row["instance_id"] for row in rows]
 
@@ -205,10 +202,12 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             event, = [e for e in row["handoffs"] if
                       e["data"]["from_agent"] == "verify:smoke#0.2" and
                       e["data"]["to_agent"] == "integrate:child"]
-            await js(f"document.querySelector({selector}).querySelector('.fleet-map-routes summary').click()")
             edge = f"""[...document.querySelector({selector}).querySelectorAll('.fleet-edge')]
                 .find(e => e.innerText.includes('verify:smoke#0.2 [stage] → integrate:child [stage]'))"""
-            assert await js(f"({edge})?.innerText.trim()") == "verify:smoke#0.2 [stage] → integrate:child [stage] · 1"
+            assert await js(f"({edge})?.querySelector('.fleet-route-direction').innerText") == "verify:smoke#0.2 [stage] → integrate:child [stage]"
+            assert await js(f"({edge}).querySelector('.fleet-route-count').innerText") == "1"
+            assert await js(f"({edge}).querySelector('.fleet-route-preview').innerText") == event["message"]
+            assert await js(f"({edge}).closest('[data-desk]').dataset.desk") == "verifier"
             assert await js(f"({edge}).dataset.fromKind === 'stage' && ({edge}).dataset.toKind === 'stage'")
             actual = await js(f"""[...document.querySelector({selector}).querySelectorAll('[data-seat-kind="seat"]')]
                 .map(el => el.dataset.seatName)""")
@@ -252,7 +251,6 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
         await until(f"document.querySelectorAll('.fleet-edge').length >= {original_counts['beta']}")
         assert await js("document.querySelectorAll('.fleet-track[data-tone=old]').length") == 0
         assert await js(wires) == 0
-        assert await js("document.querySelectorAll('.fleet-map-routes[open]').length") == 0
 
 
 def test_release_fleet(tmp_path):
