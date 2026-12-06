@@ -60,7 +60,6 @@ export default function Overview() {
     <div className="fleet-page">
       <header className="fleet-page-header">
         <div>
-          <div className="fleet-kicker">Agent operations</div>
           <h1>Live fleet viewer</h1>
           <p>Active runs, verification, and messages between agents.</p>
         </div>
@@ -83,7 +82,7 @@ export default function Overview() {
       <div className="fleet-overview-columns fleet-observation">
       <section className="fleet-section" aria-labelledby="fleet-hub">
         <div className="fleet-section-heading">
-          <div><div className="fleet-kicker">Coordination record</div><h2 id="fleet-hub">Inside the hub</h2></div>
+          <h2 id="fleet-hub">Inside the hub</h2>
           <span className="fleet-section-note">Recorded messages between agents</span>
         </div>
         {scopedHandoffs.length ? (
@@ -107,7 +106,7 @@ export default function Overview() {
 
       <section className="fleet-section" aria-labelledby="fleet-checks">
         <div className="fleet-section-heading">
-          <div><div className="fleet-kicker">Verification record</div><h2 id="fleet-checks">Checker runs</h2></div>
+          <h2 id="fleet-checks">Checker runs</h2>
           <span className="fleet-section-note">Latest results</span>
         </div>
         {checked.length ? <ul className="fleet-check-list">
@@ -121,7 +120,7 @@ export default function Overview() {
       </div>
       {!!policyDecisions.length && <section className="fleet-section fleet-policy-section" aria-labelledby="fleet-policies">
         <div className="fleet-section-heading">
-          <div><div className="fleet-kicker">Learning record</div><h2 id="fleet-policies">Policy decisions</h2></div>
+          <h2 id="fleet-policies">Policy decisions</h2>
           <span className="fleet-section-note">Recorded states at decision time</span>
         </div>
         <ol className="fleet-hub-list">
@@ -143,8 +142,7 @@ export default function Overview() {
       </section>}
       <div className="fleet-overview-columns">
         <section className="fleet-section" aria-labelledby="fleet-projects">
-          <div className="fleet-section-heading"><div><div className="fleet-kicker">This server</div>
-            <h2 id="fleet-projects">Projects</h2></div></div>
+          <div className="fleet-section-heading"><h2 id="fleet-projects">Local projects</h2></div>
           {(projects.data ?? []).map((project) => (
             <Link className="fleet-project-row" key={project.name} to={`/p/${encodeURIComponent(project.name)}`}>
               <div><strong>{project.name}</strong><p>{project.description || "No description"}</p></div>
@@ -154,8 +152,7 @@ export default function Overview() {
           {!projects.data?.length && <p className="fleet-empty">No local projects to show.</p>}
         </section>
         <section className="fleet-section" aria-labelledby="fleet-runs">
-          <div className="fleet-section-heading"><div><div className="fleet-kicker">Execution records</div>
-            <h2 id="fleet-runs">Recent local runs</h2></div></div>
+          <div className="fleet-section-heading"><h2 id="fleet-runs">Recent local runs</h2></div>
           {listed.slice(0, 8).map((run) => (
             <Link className="fleet-project-row" key={run.id} to={`/r/${encodeURIComponent(run.id)}`}>
               <div><strong>{run.project}</strong><p>{short(run.goal, 72) || run.id}</p></div>

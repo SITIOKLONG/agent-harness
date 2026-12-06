@@ -13,6 +13,7 @@
   --green: #9ce7cc;
   --amber: #f0c188;
   --red: #ff8b8e;
+  --armor-red: #a33a3d;
   --blue: #8edbe9;
   --purple: #cdb8f9;
   --display: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
@@ -30,10 +31,16 @@ body {
 }
 .shell { max-width: 1380px; }
 .topbar {
+  position: relative;
   padding: 6px 0 17px;
   margin-bottom: 22px;
   border-bottom: 1px solid var(--frame-edge);
   box-shadow: 0 5px 11px -12px var(--cyan);
+}
+.topbar::after {
+  content: ""; position: absolute; right: 0; bottom: -1px; width: min(24%, 180px); height: 2px;
+  background: linear-gradient(90deg, transparent, var(--armor-red) 23%, var(--armor-red) 70%, var(--gold) 70% 100%);
+  pointer-events: none;
 }
 .brand { letter-spacing: .015em; }
 .logo {
@@ -52,10 +59,36 @@ body {
   background: linear-gradient(110deg, #11283291, #0b141c 62%, #24191874);
   min-width: 0;
 }
+.hero, .fleet-page .fleet-page-header {
+  position: relative; isolation: isolate; display: grid; justify-items: start; justify-content: stretch;
+  align-content: center; gap: 13px; margin-bottom: 20px; min-height: 164px;
+  --hero-wash: #0e1b23;
+  background: linear-gradient(112deg, var(--hero-wash), #0a121a 62%, #201315 100%);
+}
+.hero::before, .fleet-page .fleet-page-header::before {
+  content: ""; z-index: -1; pointer-events: none; position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, var(--hero-wash) 30%, #0e1b2300 68%),
+    url("/assets/hud/armor.webp") right 0 center / auto clamp(190px, 24vw, 300px) no-repeat;
+}
+.hero::after, .fleet-page .fleet-page-header::after {
+  content: ""; position: absolute; right: 0; bottom: 0; width: 100px; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--armor-red) 25%, var(--gold) 85%);
+  pointer-events: none;
+}
+.hero > *, .fleet-page .fleet-page-header > * { max-width: min(71%, 55rem); }
+.fleet-page .fleet-page-header {
+  border: 1px solid var(--line-2); border-left: 2px solid var(--frame-edge);
+  min-height: clamp(190px, 20vw, 254px); padding: clamp(16px, 3.4vw, 39px);
+}
+.fleet-page .fleet-page-header .fleet-live-note {
+  display: flex; flex-wrap: wrap; gap: .32rem .55rem; align-items: baseline; justify-content: flex-start;
+}
+.fleet-page .fleet-page-header .fleet-live-note small { font: inherit; opacity: .83; }
 .hero :is(h1, h2) { overflow-wrap: anywhere; }
 .hero h1, .hero.small h1 { font-size: clamp(1.9rem, 4vw, 3.25rem); letter-spacing: -.045em; }
 .eyebrow { color: var(--gold); font-family: var(--mono); letter-spacing: .14em; }
-.hero-right { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: .7rem; }
+.hero-right { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; text-align: left; gap: .7rem; }
 .hero-right .badges { flex-wrap: wrap; }
 .hero .link { font: .82rem var(--mono); }
 
@@ -128,7 +161,13 @@ body {
 .library-entry p { margin: .5rem 0; }
 
 @media (max-width: 640px) {
-  .hero-right { justify-content: flex-start; }
+  .hero > *, .fleet-page .fleet-page-header > * { max-width: min(100%, 32rem); }
+  .hero::before, .fleet-page .fleet-page-header::before {
+    background: linear-gradient(90deg, var(--hero-wash) 28%, #0e1b23ab 59%, #0e1b2355 90%),
+      url("/assets/hud/armor.webp") right -44px center / auto 185px no-repeat;
+    opacity: .65;
+  }
+  .fleet-page .fleet-page-header { min-height: 168px; }
   .card { padding: 14px; }
   .library-filter { align-items: stretch; }
   .library-filter label { flex: 1 1 100%; }

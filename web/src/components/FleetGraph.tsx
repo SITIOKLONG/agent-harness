@@ -117,7 +117,7 @@ export function FleetGraph({ instances, status, sharedIdle = [] }: {
   return (
     <section className="fleet-topology" aria-labelledby="fleet-topology-title">
       <div className="fleet-bar">
-        <div><div className="fleet-kicker">Coordination map</div><h2 id="fleet-topology-title">Fleet topology</h2></div>
+        <h2 id="fleet-topology-title">Fleet topology</h2>
         <button type="button" className="fleet-history" aria-pressed={history} disabled={!views.length}
           onClick={() => { setHistory(!history); setSelected(null); }}>History</button>
       </div>
