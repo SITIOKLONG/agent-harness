@@ -1,23 +1,32 @@
 import { mergeFleetEvents } from "./fleetData";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AgentSlot } from "../types";
 import { eventKey, formatClock, runUrl, short, type FleetInstance } from "./fleetData";
 import { fleetSeats, type FleetSeat, type SeatGroup, type SeatHandoff } from "./fleetSeats";
 import "./fleet.css";
 
-const MIN_WIDTH = 680;
-const PAD = 16;
-const BOX_WIDTH = 166;
-const BOX_HEIGHT = 76;
-const CELL_WIDTH = 212;
-const CELL_HEIGHT = 102;
-const ROUTE_HEIGHT = 49;
-const HEADER = 55;
+const desks = [
+  { key: "lead", name: "Lead", tone: "gold" },
+  { key: "builder", name: "Builders", tone: "blue" },
+  { key: "strategist", name: "Strategy", tone: "violet" },
+  { key: "verifier", name: "Checker", tone: "green" },
+  { key: "red_team", name: "Red team", tone: "rust" },
+  { key: "hub", name: "Hub", tone: "slate" },
+  { key: "publisher", name: "Publishing", tone: "green" },
+  { key: "writer", name: "Writing", tone: "slate" },
+];
 
-const names: Record<string, string> = {
-  lead: "Lead", strategist: "Strategist", builder: "Builder", verifier: "Verifier",
-  red_team: "Red team", writer: "Writer", publisher: "Publisher",
-};
+function deskOf(seat: FleetSeat) {
+  const label = seat.role || seat.label;
+  if (/^strateg/i.test(label)) return "strategist";
+  if (/^(verify|verif|check)/i.test(label)) return "verifier";
+  if (/^(red.team|review)/i.test(label)) return "red_team";
+  if (/^(integrate|publish)/i.test(label)) return "publisher";
+  if (/^build/i.test(label)) return "builder";
+  if (/^writ/i.test(label)) return "writer";
+  if (/^lead/i.test(label)) return "lead";
+  return "hub";
+}
 
 const instanceLabel = ({ label, instance_id }: FleetInstance) => label ||
   (/^[0-9a-f]{24,}$/i.test(instance_id) ? `Instance ${instance_id.slice(0, 8)}` : instance_id);
@@ -28,53 +37,6 @@ function endpointLabel(seat: FleetSeat) {
 
 const direction = ({ from, to }: SeatHandoff) => `${endpointLabel(from)} → ${endpointLabel(to)}`;
 
-type Point = { x: number; y: number; column: number };
-type RoutePoint = SeatHandoff & { x: number; y: number; d: string; pointsLeft: boolean };
-type GroupLayout = SeatGroup & { top: number; height: number; paths: RoutePoint[] };
-
-function place(groups: SeatGroup[], width: number) {
-  const columns = Math.max(3, Math.floor((width - 2 * PAD) / CELL_WIDTH));
-  const stride = (width - PAD * 2) / columns;
-  const positions = new Map<string, Point>();
-  let top = 0;
-  const slabs: GroupLayout[] = [];
-  const lanes = new Map<string, number>();
-  for (const group of groups) {
-    for (const [index, seat] of group.seats.entries()) {
-      const column = index % columns;
-      positions.set(seat.id, { x: PAD + column * stride, y: top + HEADER + Math.floor(index / columns) * CELL_HEIGHT, column });
-    }
-    const rows = Math.ceil(group.seats.length / columns);
-    const firstLane = top + HEADER + rows * CELL_HEIGHT + 7;
-    const height = firstLane - top + (group.routes.length ? group.routes.length * ROUTE_HEIGHT + 5 : 4);
-    lanes.set(group.key, firstLane);
-    slabs.push({ ...group, top, height, paths: [] });
-    top += height;
-  }
-  for (const group of slabs) {
-    group.paths = group.routes.map((route, index) => {
-      const from = positions.get(route.from.id)!;
-      const to = positions.get(route.to.id)!;
-      const y = lanes.get(group.key)! + index * ROUTE_HEIGHT;
-      const sx = from.x + BOX_WIDTH;
-      const sy = from.y + BOX_HEIGHT / 2;
-      const tx = to.x + BOX_WIDTH;
-      const ty = to.y + BOX_HEIGHT / 2;
-      const sameColumn = from.column === to.column;
-      const gutter = 9 + index % 8 * 2;
-      const a = sx + gutter;
-      const b = tx + gutter + 4;
-      // Route columns sit outside all seat boxes. Parallel messages get their own labeled lanes.
-      const loop = sx > width / 2 ? sx - 132 : sx + 132;
-      const x = sameColumn ? loop : (a + b) / 2;
-      const cross = sameColumn ? `V ${y} H ${loop} v 7 H ${b}` : `V ${y} H ${b}`;
-      const d = `M ${sx} ${sy} H ${a} ${cross} V ${ty} H ${tx + 3}`;
-      return { ...route, x: Math.min(width - 127, Math.max(127, x)), y, d, pointsLeft: from.x > to.x };
-    });
-  }
-  return { slabs, positions, height: top };
-}
-
 function seatPhase(seat: FleetSeat) {
   const actual = seat.kind === "seat";
   const working = actual && seat.status === "working";
@@ -83,23 +45,60 @@ function seatPhase(seat: FleetSeat) {
       : seat.kind === "stage" ? "Stage · seat not recorded" : "Endpoint not recorded";
 }
 
-function SeatBox({ seat, x, y, selected, onClick }: {
-  seat: FleetSeat; x: number; y: number; selected: boolean; onClick: () => void;
+function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
+  group: SeatGroup; selectedSeat: string | null; selection?: SeatHandoff;
+  onSeat: (seat: string) => void; onRoute: (key: string) => void;
 }) {
-  const actual = seat.kind === "seat";
-  const working = actual && seat.status === "working";
-  const phase = seatPhase(seat);
-  return (
-    <button type="button" className="fleet-agent-seat" data-seat-id={seat.id} data-seat-kind={seat.kind}
-      data-seat-name={seat.label} data-seat-role={seat.role} data-seat-state={working ? "working" : seat.status ?? seat.kind}
-      aria-label={`Show activity for ${endpointLabel(seat)}`} aria-pressed={selected} onClick={onClick}
-      style={{ left: x, top: y, width: BOX_WIDTH, height: BOX_HEIGHT }}>
-      <span className="fleet-seat-role">{actual ? names[seat.role ?? ""] ?? seat.role ?? "Agent" :
-        seat.kind === "recorded" ? "Recorded assignment" : seat.kind === "stage" ? "Workflow stage" : "Unknown"}</span>
-      <strong className="fleet-seat-name" title={seat.label}>{seat.label}</strong>
-      <small title={seat.node || phase}>{phase}{working && seat.node && ` · ${seat.node}`}</small>
-    </button>
-  );
+  const scene = useRef<HTMLDivElement>(null);
+  const [curve, setCurve] = useState("");
+  const activity = group.routes[0];
+  useLayoutEffect(() => {
+    const root = scene.current;
+    if (!root || !selection) { setCurve(""); return; }
+    const endpoint = (seat: FleetSeat) =>
+      root.querySelector<HTMLElement>(`[data-seat-id="${CSS.escape(seat.id)}"]`) ??
+      root.querySelector<HTMLElement>(`[data-desk="${deskOf(seat)}"]`);
+    const from = endpoint(selection.from), to = endpoint(selection.to);
+    if (!from || !to || from === to) { setCurve(""); return; }
+    function measure() {
+      const bounds = root!.getBoundingClientRect();
+      const a = from!.getBoundingClientRect(), b = to!.getBoundingClientRect();
+      const x = (a.left + a.right) / 2 - bounds.left, y = (a.top + a.bottom) / 2 - bounds.top;
+      const tx = (b.left + b.right) / 2 - bounds.left, ty = (b.top + b.bottom) / 2 - bounds.top;
+      setCurve(`M ${x} ${y} Q ${(x + tx) / 2} ${Math.max(12, (y + ty) / 2 - 48)} ${tx} ${ty}`);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root); observer.observe(from); observer.observe(to);
+    return () => observer.disconnect();
+  }, [group.seats.map(s => s.id).join("|"), selection?.key]);
+
+  return <div className="fleet-scene fleet-desk-map" ref={scene}>
+    {selection && curve && <svg className="fleet-wires" aria-hidden="true"><g style={{ color: "var(--cyan)" }}>
+      <path d={curve} /><circle className="fleet-route-bead" r="2.5" fill="currentColor">
+        <animateMotion path={curve} dur="3s" repeatCount="indefinite" /></circle></g></svg>}
+    {desks.map(desk => {
+      const seats = group.seats.filter(s => s.kind === "seat" && deskOf(s) === desk.key);
+      const hasEndpoint = group.routes.some(r => deskOf(r.from) === desk.key || deskOf(r.to) === desk.key);
+      if (!seats.length && !hasEndpoint && desk.key !== "verifier") return null;
+      return <div className="fleet-role-desk" data-desk={desk.key} data-tone={desk.tone} key={desk.key}
+        style={{ gridArea: desk.key }}>
+        {desk.key === "verifier" && <div className="fleet-checker-disc" aria-hidden="true">VERIFY</div>}
+        <div className="fleet-desk-kicker">{desk.name}</div>
+        {seats.map(seat => <button type="button" className="fleet-seat fleet-map-seat" key={seat.id}
+          data-seat-id={seat.id} data-seat-kind={seat.kind} data-seat-role={seat.role}
+          data-seat-name={seat.label} data-seat-state={seat.status} aria-pressed={selectedSeat === seat.id}
+          aria-label={`Show activity for ${seat.label}`} onClick={() => onSeat(seat.id)}>
+          <strong><span aria-hidden="true" />{seat.label}</strong>
+          <small title={seat.node || seatPhase(seat)}>{seatPhase(seat)}{seat.status === "working" && seat.node && ` · ${seat.node}`}</small>
+        </button>)}
+      </div>;
+    })}
+    {activity && <button className="fleet-map-message" type="button" onClick={() => onRoute(activity.key)}>
+      <small>{activity.historical ? "Last recorded handoff" : "Latest handoff"}</small>
+      <strong>{direction(activity)}</strong><span>{short(activity.events[0].message, 85)}</span>
+    </button>}
+  </div>;
 }
 
 export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, title = "Fleet topology", sectionId, showOrder = true }: {
@@ -107,10 +106,8 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
   title?: string; sectionId?: string; showOrder?: boolean;
 }) {
   const canvas = useRef<HTMLDivElement>(null);
-  const scroll = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLElement>(null);
   const uid = useId().replace(/[^a-z0-9]/gi, "");
-  const [viewport, setViewport] = useState(MIN_WIDTH);
   const [includeHistory, setHistory] = useState<boolean | null>(null);
   const lastRun = sectionId === "fleet-topology" && instances.length === 1 && !instances[0].active_runs?.length
     ? mergeFleetEvents(instances[0].handoffs || [])[0]?.run_id : undefined;
@@ -120,12 +117,10 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
   })) : instances;
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedSeat, setSelectedSeat] = useState<string | null>(null);
-  const width = Math.max(MIN_WIDTH, viewport);
   const groups = fleetSeats(displayed, sharedSlots ?? sharedIdle, history);
-  const { slabs, positions, height } = place(groups, width);
-  const routes = slabs.flatMap(({ paths }) => paths);
+  const routes = groups.flatMap(group => group.routes);
   const focus = routes.find(({ key }) => key === selected);
-  const seatGroup = slabs.find(({ seats }) => seats.some(({ id }) => id === selectedSeat));
+  const seatGroup = groups.find(({ seats }) => seats.some(({ id }) => id === selectedSeat));
   const seat = seatGroup?.seats.find(({ id }) => id === selectedSeat);
   const seatRun = seat?.runId && seatGroup?.instance?.active_runs?.some(({ id }) => id === seat.runId)
     ? runUrl(seatGroup.instance, seat.runId) : undefined;
@@ -133,13 +128,10 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
   const titleId = sectionId ? `${sectionId}-title` : `fleet-topology-title-${uid}`;
   const canvasTitle = title === "Fleet topology" ? "Fleet topology canvas" : `${title} canvas`;
 
-  useEffect(() => {
-    const node = scroll.current;
-    if (!node) return;
-    const observer = new ResizeObserver(([entry]) => setViewport(Math.floor(entry.contentRect.width)));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [groups.length > 0]);
+  function openRoute(key: string) {
+    setSelectedSeat(null);
+    setSelected(current => current === key ? null : key);
+  }
   useEffect(() => {
     if (selected || selectedSeat) details.current?.scrollIntoView({ block: "nearest" });
   }, [selected, selectedSeat]);
@@ -160,29 +152,16 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
           }}><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
             <path d="M2.5 6V2.5H6m4 0h3.5V6m0 4v3.5H10m-4 0H2.5V10" /></svg></button>
         {status && <p className="fleet-status" role="status">{status}</p>}
-        {groups.length > 0 && <div ref={scroll} className="fleet-scroll" tabIndex={0}
-          aria-label="Scroll across to see individual seats">
-          <div className="fleet-grid fleet-seat-grid" style={{ width, height }}>
-            <svg className="fleet-seat-wires" width={width} height={height} aria-hidden="true">
-              <defs>
-                <marker id={`route-${uid}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-                  <path d="M0 0 L8 4 L0 8 Z" fill="#6fe5ef" />
-                </marker>
-              </defs>
-              {routes.map(({ key, d, historical }) => (
-                <g key={key} data-tone={historical ? "old" : "recent"}>
-                  <path d={d} markerEnd={`url(#route-${uid})`} />
-                </g>
-              ))}
-            </svg>
-            {slabs.map((slab) => {
-              const instance = slab.instance;
+        {groups.length > 0 && <div className="fleet-scroll" tabIndex={0} aria-label="Scroll across to see individual seats">
+          <div className="fleet-grid">
+            {groups.map(group => {
+              const instance = group.instance;
               const active = instance?.status === "online" ? instance.active_runs ?? [] : [];
               const capacity = Object.values(instance?.capacities ?? {}).reduce((total, count) => total + count, 0);
-              const reported = slab.seats.filter(({ kind }) => kind === "seat").length;
+              const reported = group.seats.filter(({ kind }) => kind === "seat").length;
               return (
-                <article className="fleet-instance fleet-seat-group" key={slab.key}
-                  data-instance={instance?.instance_id} data-group={slab.key} style={{ top: slab.top, height: slab.height }}>
+                <article className="fleet-instance" key={group.key}
+                  data-instance={instance?.instance_id} data-group={group.key}>
                   <header className="fleet-instance-heading">
                     {instance ? <a href={instance.dashboard_url} title={instance.instance_id}>{instanceLabel(instance)} <span aria-hidden="true">↗</span></a>
                       : <strong>Shared execution pool</strong>}
@@ -198,25 +177,21 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
                       {reported} of {capacity} named seats reported
                     </span>}
                   </header>
-                  {slab.seats.map((seat) => {
-                    const { x, y } = positions.get(seat.id)!;
-                    return <SeatBox key={seat.id} seat={seat} x={x} y={y - slab.top} selected={selectedSeat === seat.id}
-                      onClick={() => { setSelected(null); setSelectedSeat(selectedSeat === seat.id ? null : seat.id); }} />;
-                  })}
-                  {slab.paths.map((route, index) => (
-                    <div key={route.key} className="fleet-track fleet-seat-track" data-tone={route.historical ? "old" : "recent"}
-                      style={{ top: route.y - slab.top, left: route.x }}>
-                      <button type="button" className="fleet-edge" data-left={route.pointsLeft}
-                        data-from-seat={route.from.id} data-to-seat={route.to.id}
+                  {(group.seats.length > 0 || group.routes.length > 0) && <DeskScene group={group}
+                    selectedSeat={selectedSeat} selection={group.routes.find(r => r.key === selected)}
+                    onSeat={id => { setSelected(null); setSelectedSeat(selectedSeat === id ? null : id); }}
+                    onRoute={openRoute} />}
+                  {group.routes.length > 0 && <details className="fleet-map-routes">
+                    <summary>All message routes ({group.routes.length})</summary>
+                    <ul>{group.routes.map(route => <li className="fleet-track" key={route.key}
+                      data-tone={route.historical ? "old" : "recent"}>
+                      <button type="button" className="fleet-edge" data-from-seat={route.from.id} data-to-seat={route.to.id}
                         data-from-kind={route.from.kind} data-to-kind={route.to.kind}
-                        aria-pressed={focus?.key === route.key}
-                        aria-label={`${instance ? instanceLabel(instance) : "Shared"}, ${direction(route)}, ${route.events.length} messages`}
-                        onClick={() => { setSelectedSeat(null); setSelected(focus?.key === route.key ? null : route.key); }}>
-                        <span className="fleet-badge">{direction(route)} · {route.events.length}</span>
+                        aria-pressed={focus?.key === route.key} onClick={() => openRoute(route.key)}>
+                        {direction(route)} · {route.events.length}
                       </button>
-                      {!route.historical && index < 3 && <div className="fleet-wire-preview" aria-hidden="true">↳ {short(route.events[0].message, 85)}</div>}
-                    </div>
-                  ))}
+                    </li>)}</ul>
+                  </details>}
                 </article>
               );
             })}
