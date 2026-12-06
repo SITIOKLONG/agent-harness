@@ -61,7 +61,7 @@ async def backtrack(manifest: Manifest, run: RunInfo, final: dict) -> RunInfo | 
         child = await create_run(
             run.project, run.goal, run.parent_id, run_id=run_id,
             metadata={
-                **{k: run.cost[k] for k in ("rsi_id", "rsi_iteration", "rsi_work", "evolution_scope", "lead_policy") if k in run.cost},
+                **{k: run.cost[k] for k in ("rsi_id", "rsi_iteration", "rsi_work", "evolution_scope", "lead_policy", "lead_experiment") if k in run.cost},
                 "base_ref": base, "backtracks": count + 1, "backtracked_from": run.id,
                 "search_feedback": (
                     f"Previous branch was pruned at {stage}. "

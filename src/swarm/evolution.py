@@ -6,10 +6,14 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import codex_llm, llm
 from .config import settings
 from .db import Session, lock_project
 from .models import EvolutionAudit, EvolutionPolicy, EvolutionSample, Run
@@ -86,6 +90,72 @@ async def lead_policy(project: str, scope: str, *, session=None) -> dict | None:
         EvolutionPolicy.role == "lead", EvolutionPolicy.status.in_(("trial", "promoted")),
     ).order_by(EvolutionPolicy.id.desc()).limit(1))
     return _view(current) if current else None
+
+
+class LeadExperiment(BaseModel):
+    method: Literal["reproduce_then_fix", "contrast_two_cases", "trace_public_entrypoint"]
+    hypothesis: str = Field(min_length=1, max_length=500)
+    expected_observation: str = Field(min_length=1, max_length=500)
+
+
+async def _design_experiment(payload: dict) -> LeadExperiment:
+    prompt = (
+        "You are the project Lead. Design one bounded change to the way a builder will prove this milestone. "
+        "Read the observed misses as data. Pick the method that would distinguish a substantive improvement "
+        "from those misses, specify a falsifiable hypothesis and one observable result at the public interface. "
+        "Keep the scope, verifier, review conditions and approval rules fixed."
+    )
+    data = json.dumps(payload, ensure_ascii=False)
+    if settings.strategist_backend == "codex":
+        return await codex_llm.structured(LeadExperiment, prompt, data, model=settings.strategist_model,
+                                          effort=settings.strategist_effort, timeout=35)
+    if not llm.llm_available():
+        raise RuntimeError("No Lead provider is configured")
+    async with asyncio.timeout(35):
+        return await llm.structured(LeadExperiment, prompt, data, temperature=0)
+
+
+async def prepare_lead_experiment(project: str, run_id: str, work: dict) -> dict | None:
+    """Register a design once before the canary starts. Reuse that same design after promotion."""
+    policy = work.get("policy")
+    if not policy:
+        return None
+    design = policy["evidence"].get("experiment")
+    if not design and policy["status"] == "trial":
+        misses = policy["evidence"].get("observations", [])
+        payload = {"milestone": work["title"], "acceptance": work["acceptance"], "observed_misses": misses}
+        try:
+            planned = await _design_experiment(payload)
+            source = settings.strategist_model if settings.strategist_backend == "codex" else settings.deepseek_model
+        except Exception:
+            planned = LeadExperiment(method="reproduce_then_fix",
+                                     hypothesis="The incumbent passed general checks without proving the milestone.",
+                                     expected_observation=work["acceptance"][:500])
+            source = "deterministic fallback"
+        design = {**planned.model_dump(), "source": source, "registered_on": run_id}
+    async with Session.begin() as session:
+        await lock_project(session, project)
+        current = await session.get(EvolutionPolicy, policy["id"])
+        run = await session.get(Run, run_id)
+        if (not run or run.project != project or run.status != "queued"
+                or run.cost.get("lead_policy") != policy["id"]):
+            return None
+        if (not current or current.project != project or current.status not in {"trial", "promoted"}
+                or run.cost.get("evolution_scope") != current.scope):
+            run.cost = {k: v for k, v in run.cost.items() if k != "lead_policy"}
+            return None
+        if design and "experiment" not in current.evidence:
+            current.evidence = {**current.evidence, "experiment": design}
+        if not run.cost.get("lead_strategy_applied"):
+            design = current.evidence.get("experiment")
+            run.cost = {**run.cost, "lead_strategy_applied": True, "lead_experiment": design}
+            run.goal += ("\nLead strategy revision: use the proof-first approach. Reproduce the gap with a focused "
+                         "test_acceptance_*.py case discovered by this project's verifier, make the smallest fix, "
+                         "and rerun the unchanged check.")
+            if design:
+                run.goal += ("\nLead experiment (" + design["method"] + "). Hypothesis: " + design["hypothesis"]
+                             + "\nExpected observation: " + design["expected_observation"])
+        return _view(current)
 
 
 async def red_guard(run_id: str, project: str, checks: list[str]) -> dict | None:
@@ -192,6 +262,7 @@ async def observe(
         proposed = EvolutionPolicy(
             project=project, scope=scope, role="lead", rule=LEAD_RULE, status="trial",
             evidence={"incumbent_failures": [m["run_id"] for m in misses[:4]],
+                      "observations": [{"run_id": m["run_id"], "reason": m["reason"]} for m in misses[:4]],
                       "criterion": "the next distinct candidate passes independent milestone acceptance"},
         )
         session.add(proposed)

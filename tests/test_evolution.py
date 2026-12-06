@@ -110,6 +110,12 @@ async def test_real_git_runner_closes_two_learning_cycles(tmp_path, monkeypatch)
                           reason="The unrelated green test did not prove project scoping.",
                           next_check="Add a focused, executable scoping check.")
 
+    async def design(payload):
+        assert len({x["run_id"] for x in payload["observed_misses"]}) == 2
+        return evolution.LeadExperiment(method="contrast_two_cases", hypothesis="A general check misses scoping.",
+                                        expected_observation="Only alpha appears when alpha is selected.")
+
+    monkeypatch.setattr(evolution, "_design_experiment", design)
     monkeypatch.setattr(rsi.settings, "rsi_auto_evidence", True)
     monkeypatch.setattr(rsi.settings, "rsi_policy_evolution", True)
     monkeypatch.setattr(rsi.settings, "rsi_evidence_retries", 2)
@@ -129,7 +135,9 @@ async def test_real_git_runner_closes_two_learning_cycles(tmp_path, monkeypatch)
     await rsi._loop(key, "Prevent release without proof", None, base)
     assert [policy is None for _, policy, _ in calls] == [True, True, False]
     canary, trial_id, goal = calls[-1]
-    assert "proof-first approach" in goal
+    assert "proof-first approach" in goal and "contrast_two_cases" in goal
+    experiment = (await get_run(canary)).cost["lead_experiment"]
+    assert experiment["registered_on"] == canary and experiment["expected_observation"] in goal
     state = await rsi_strategy.view(key)
     assert (await rsi.campaign(key))["status"] == "completed"
     assert state["accepted_run"] == canary
@@ -142,6 +150,7 @@ async def test_real_git_runner_closes_two_learning_cycles(tmp_path, monkeypatch)
     assert red_rule["evidence"]["positive_canary"] == canary
     assert red_rule["status"] == lead_rule["status"] == "promoted"
     assert lead_rule["evidence"]["canary_run"] == canary
+    assert lead_rule["evidence"]["experiment"] == experiment
     assert git("rev-parse", "HEAD") == base
 
     probe = await create_run(PROJECT, "probe", metadata={"evolution_scope": red_rule["scope"]})

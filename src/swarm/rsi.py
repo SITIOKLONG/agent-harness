@@ -195,6 +195,8 @@ async def _loop(
             policy = chosen.get("policy")
             lead = await pool.acquire("lead", run_id, "lead:dispatch")
             try:
+                if policy:
+                    policy = await evolution.prepare_lead_experiment(PROJECT, run_id, chosen)
                 await bus.publish(run_id, role="lead", node="roadmap", kind="decision",
                                   message=chosen["reason"], data={"milestone": chosen["key"], "policy": policy})
                 await handoff(run_id, "lead:dispatch", "strategize", "milestone",
