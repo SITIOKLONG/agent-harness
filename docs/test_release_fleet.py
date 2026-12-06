@@ -117,12 +117,12 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
         if working:
             await call("Page.navigate", url=url + "/p/project#fleet-topology")
             await until("""document.querySelectorAll('#fleet-topology button[data-seat-role="builder"][data-seat-state="working"]').length === 2""")
-            assert await js("document.querySelectorAll('[aria-label=\"Project topology canvas\"]').length") == 1
-            assert await js("document.querySelectorAll('[aria-label=\"Fleet topology canvas\"]').length") == 0
+            assert await js("document.querySelectorAll('#fleet-topology [aria-label=\"Fleet topology canvas\"]').length") == 1
+            assert await js("document.querySelectorAll('.fleet-live-canvas').length") == 1
             for event in working:
                 to_slot = event["data"]["to_slot"]
                 from_slot = event["data"]["from_slot"]
-                endpoints = json.dumps([from_slot, to_slot])
+                endpoints = json.dumps([event["data"]["from_seat_id"], event["data"]["to_seat_id"]])
                 route = f"""[...document.querySelectorAll('#fleet-topology .fleet-edge')].find(edge => {{
                     const [from, to] = {endpoints};
                     const a = JSON.parse(edge.dataset.fromSeat);
