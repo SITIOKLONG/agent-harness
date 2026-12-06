@@ -235,7 +235,7 @@
 .fleet-desk-map .fleet-wires g[data-tone="old"] > .fleet-wire-stroke { opacity: .3; }
 .fleet-desk-map .fleet-wires g:is(:hover, [data-selected="true"]) > .fleet-wire-stroke { opacity: 1; stroke-width: 2.5; stroke-dasharray: none; }
 .fleet-page .fleet-desk-map .fleet-wire-count {
-  z-index: 2; transform: translate(-50%, -50%); --route-color: var(--cyan);
+  position: absolute; z-index: 2; transform: translate(-50%, -50%); --route-color: var(--cyan);
   font: 600 10px var(--fleet-mono); padding: 2px 5px;
 }
 .fleet-instance > .fleet-selection { margin-inline: 0; }
