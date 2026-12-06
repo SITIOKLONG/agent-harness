@@ -11,6 +11,7 @@ class SwarmState(TypedDict, total=False):
     base_ref: str | None
     failure_stage: str
     search_feedback: str
+    repair_memory: list[dict]
     backtracked_from: str
     lead_assignment: dict
     plans: list[dict]

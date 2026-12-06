@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import update
 
-from . import benchmark, cooperative, desk, rsi_strategy, selection_checks, self_review
+from . import benchmark, cooperative, desk, repair_memory, rsi_strategy, selection_checks, self_review
 from .agents import pool
 from .deployment_control import admit
 from .config import settings
@@ -137,6 +137,8 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                 "goal": state.get("goal", ""), "mode": manifest.builder_mode, "challenger": challenger,
                 "from_slot": slot.name, "from_agent_id": slot.agent_id,
             }
+            if state.get("repair_memory"):
+                assignment["repair_memory"] = state["repair_memory"]
             if not manifest.enabled:
                 detail = "Project disabled. Its Lead stopped dispatch before assigning a strategist."
                 await end(nid, node, "lead", "blocked", detail=detail, metrics=assignment)
@@ -144,6 +146,8 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             detail = ("Dispatch two independent strategies." if challenger else "Dispatch one strategy.")
             if state.get("backtracked_from"):
                 detail += f" Carry forward the evidence from {state['backtracked_from']}."
+            if assignment.get("repair_memory"):
+                detail += " Prior milestone evidence: " + ", ".join(n["run"] for n in assignment["repair_memory"])
             await emit(node, "lead", "decision", detail, assignment)
             await end(nid, node, "lead", "done", detail=detail, metrics=assignment)
             outcome = "done"
@@ -179,6 +183,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                 spec = await strategist.strategize(
                     state.get("goal", ""), history, state.get("steering", ""), manifest,
                     search_feedback=feedback, alternative=alternative,
+                    repair_brief=repair_memory.brief(state.get("repair_memory", [])),
                 )
                 if state.get("goal"):
                     spec = spec.model_copy(update={"goal": state["goal"]})
@@ -210,6 +215,8 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         async def one(i: int):
             plan = plans[i % len(plans)]
             spec = TaskSpec(**plan["spec"])
+            if memory := repair_memory.brief(state.get("repair_memory", [])):
+                spec = spec.model_copy(update={"hints": [*spec.hints, memory]})
             name = f"build#{attempt}.{i}"
             slot = await pool.acquire("builder", run_id, name, model=coding.builder_backend(i))
             nid = ""
@@ -955,12 +962,17 @@ async def _execute_one(run_id: str) -> tuple[str, str | None]:
         base_ref = await starting_ref(manifest, run)
         if base_ref:
             await update_run(run_id, cost={**run.cost, "base_ref": base_ref})
+        memory = []
+        if run.cost.get("rsi_work"):
+            async with Session() as session:
+                memory = await repair_memory.recall(session, run)
         final = await graph.ainvoke(
             {
                 "run_id": run_id,
                 "project": run.project,
                 "goal": run.goal,
                 "steering": run.steering or "",
+                "repair_memory": memory,
                 "search_feedback": run.cost.get("search_feedback", ""),
                 "backtracked_from": run.cost.get("backtracked_from", ""),
                 "base_ref": base_ref,
@@ -981,6 +993,9 @@ async def _execute_one(run_id: str) -> tuple[str, str | None]:
     status = final.get("status", "failed")
     if "__interrupt__" in final:
         status = "waiting_approval"
+    if run.cost.get("rsi_work") and (observation := repair_memory.terminal_observation(final)):
+        await bus.publish(run_id, node="repair_memory", role="orchestrator", kind="observation",
+                          message="Recorded milestone repair evidence.", data=observation)
     await update_run(run_id, status=status)
     await bus.publish(
         run_id, role="orchestrator", kind="status", message=f"run finished: {status}"

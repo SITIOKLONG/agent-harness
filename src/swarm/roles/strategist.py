@@ -36,12 +36,15 @@ async def strategize(
     manifest: Manifest,
     search_feedback: str = "",
     alternative: bool = False,
+    repair_brief: str = "",
 ) -> TaskSpec:
     lines = [f"PROJECT: {manifest.name}", f"GOAL: {goal}"]
     if steering:
         lines.append(f"HUMAN STEERING: {steering}")
     if search_feedback:
         lines.append(f"STRUCTURED SEARCH FEEDBACK: {search_feedback[:1000]}")
+    if repair_brief:
+        lines.append(repair_brief)
     if manifest.invariants:
         lines.append(f"INVARIANTS:\n{manifest.invariants}")
     lines.append("RECENT RUNS:")

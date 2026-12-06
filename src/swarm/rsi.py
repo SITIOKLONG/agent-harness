@@ -144,11 +144,13 @@ async def resume(key: str) -> dict:
 async def _in_round(campaign_id: str, iteration: int, *statuses: str) -> Run | None:
     async with Session() as session:
         # Both Postgres and SQLite support SQLAlchemy's typed JSON accessors.
-        return await session.scalar(select(Run).where(
-            Run.project == PROJECT, Run.status.in_(statuses),
-            Run.cost["rsi_id"].as_string() == campaign_id,
+        query = select(Run).where(
+            Run.project == PROJECT, Run.cost["rsi_id"].as_string() == campaign_id,
             Run.cost["rsi_iteration"].as_integer() == iteration,
-        ).order_by(Run.created_at.desc()).limit(1))
+        )
+        if statuses:
+            query = query.where(Run.status.in_(statuses))
+        return await session.scalar(query.order_by(Run.created_at.desc(), Run.id.desc()).limit(1))
 
 
 async def _gate_evidence(run_id: str, published: str | None) -> dict:
@@ -224,8 +226,12 @@ async def _loop(
             published = merged.id if merged else None
             if published:
                 await _update(key, last_published=published)
-            proof = await _gate_evidence(run_id, published)
-            outcome = await strategy.finish(key, chosen["key"], run_id, published, proof)
+            last = merged or await _in_round(key, iteration)
+            evidence_run = last.id if last else run_id
+            proof = await _gate_evidence(evidence_run, published)
+            if last:
+                proof["terminal_status"] = last.status
+            outcome = await strategy.finish(key, chosen["key"], evidence_run, published, proof)
             if not published and policy and policy["status"] == "trial" and outcome != "pending":
                 await evolution.close_failed_trial(PROJECT, policy["id"], run_id, proof["failed_gates"])
         if (await campaign(key) or {}).get("status") == "stopping":

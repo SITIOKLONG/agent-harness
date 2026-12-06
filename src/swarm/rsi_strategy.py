@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import codex_llm, evolution, llm
+from . import codex_llm, evolution, llm, repair_memory
 from .config import settings
 from .events import bus
 from .db import Session, lock_project
@@ -275,6 +275,9 @@ async def choose_work(session: AsyncSession, key: str) -> dict | None:
     if not eligible:
         if reviews:
             reason = "A candidate needs milestone review before the accepted base can advance."
+        elif fault := next((x for x in items if x.status == "blocked" and
+                            x.evidence.get("terminal_status") in repair_memory.INFRASTRUCTURE), None):
+            reason = fault.evidence["retry_note"]
         elif blocking:
             reason = "An unresolved blocker needs attention. Lower-priority work is on hold."
         elif len(accepted) == len(items):
@@ -312,6 +315,12 @@ async def finish(key: str, work: str, run_id: str, published: str | None, gate_p
         if not row.blocker and any(x.blocker and x.status != "accepted" for x in await _items(session, key)):
             row.status = "pending"
             action, reason = "deferred", "Milestone deferred until the project blocker is resolved."
+        elif not published and gate_proof.get("terminal_status") in repair_memory.INFRASTRUCTURE:
+            row.status = "blocked"
+            reason = (f"Lead triage for run {run_id}: " +
+                      repair_memory.INFRASTRUCTURE[gate_proof["terminal_status"]])
+            row.evidence = {**row.evidence, "retry_note": reason}
+            action = "infrastructure_hold"
         elif not published or gate_proof.get("full_gate_passed") is not True:
             repairs = int(row.evidence.get("run_repairs", 0))
             if settings.rsi_auto_evidence and campaign.status == "running" and repairs < max(0, settings.rsi_evidence_retries):

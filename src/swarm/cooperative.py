@@ -7,7 +7,7 @@ from contextlib import suppress
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from . import desk, external
+from . import desk, external, repair_memory
 from .agents import pool
 from .config import settings
 from .messages import handoff
@@ -173,6 +173,8 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
                 spec = TaskSpec(goal=item.summary, summary=item.summary, focus_files=item.scope,
                                 hints=[f"Project goal: {plan.goal}", item.acceptance,
                                        "Modify only the exact paths in FOCUS. Do not commit."])
+                if memory := repair_memory.brief(state.get("repair_memory", [])):
+                    spec.hints.append(memory)
                 scope = dict(allow=manifest.allow, deny=manifest.deny, protected=manifest.protected)
                 if submitted:
                     external.materialize(wt.path, files)
