@@ -30,6 +30,14 @@ export function EvolutionPanel({ project, lead }: { project: string; lead?: Agen
         {lead.run_id && lead.node !== "lead:plan" && <Link className="link" to={`/r/${encodeURIComponent(lead.run_id)}`}> Open current work ↗</Link>}
       </p>}
       {q.isPending && <p className="small muted">Loading recorded policy history…</p>}
+      {q.data?.dashboard_audit && <details className="policy-audit">
+        <summary>Website usability · {q.data.dashboard_audit.state === "checked"
+          ? `${q.data.dashboard_audit.checks.filter(c => c.passed).length} / ${q.data.dashboard_audit.checks.length} passed`
+          : "current browser evidence unavailable"}</summary>
+        {q.data.dashboard_audit.checked_at && <p>Chromium · {new Date(q.data.dashboard_audit.checked_at).toLocaleString()}
+          {" · "}<code>{q.data.dashboard_audit.revision?.slice(0, 12)}</code></p>}
+        <ul>{q.data.dashboard_audit.checks.map(c => <li key={c.key}>{c.passed ? "Passed" : "Failed"} · {c.description}</li>)}</ul>
+      </details>}
       {q.data?.audit && <details className="policy-audit">
         <summary>Red team control audit · {q.data.audit.checked_items} checked · {q.data.audit.findings.length} findings</summary>
         <p className="small muted">Recorded <time dateTime={q.data.audit.checked_at}>{q.data.audit.checked_at.slice(0, 19).replace("T", " ")} UTC</time></p>

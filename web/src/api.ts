@@ -84,6 +84,7 @@ export const api = {
       projects.map(scopedHandoffs),
     ),
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunDetail>(r)),
+  projectAgents: (name: string) => fetch(`/api/projects/${encodeURIComponent(name)}/agents`).then((r) => json<AgentsData>(r)),
   agents: () => fetch("/api/agents").then((r) => json<AgentsData>(r)),
   events: (runId?: string, limit = 200) =>
     fetch(`/api/events?limit=${limit}${runId ? `&run_id=${encodeURIComponent(runId)}` : ""}`).then(

@@ -19,7 +19,7 @@ function pickMetrics(nodes: NodeRun[]): Metrics | null {
   return null;
 }
 
-export function RunView({ runId }: { runId: string }) {
+export function RunView({ runId, showHandoffGraph = true }: { runId: string; showHandoffGraph?: boolean }) {
   const qc = useQueryClient();
   const { hash } = useLocation();
   const [steer, setSteer] = useState("");
@@ -40,6 +40,7 @@ export function RunView({ runId }: { runId: string }) {
     queryKey: ["handoffs", runId],
     queryFn: () => api.handoffs(runId),
     refetchInterval: 4000,
+    enabled: showHandoffGraph,
   });
   const runEvents = events.filter((ev) => ev.run_id === runId);
   const directed = mergeEvents(handoffs.data ?? [], runEvents.filter((ev) => ev.kind === "handoff"));
@@ -62,7 +63,8 @@ export function RunView({ runId }: { runId: string }) {
 
   useEffect(() => setSteer(""), [runId]);
   useEffect(() => {
-    if (runLoaded && hash === "#policy-evidence") document.getElementById("policy-evidence")?.scrollIntoView();
+    if (runLoaded && ["#policy-evidence", "#handoffs", "#library-evidence"].includes(hash))
+      document.getElementById(hash.slice(1))?.scrollIntoView();
   }, [hash, runId, runLoaded]);
 
   const steerM = useMutation({
@@ -272,7 +274,8 @@ export function RunView({ runId }: { runId: string }) {
       </div>
 
       {handoffs.error && <div className="err small">{String(handoffs.error)}</div>}
-      <MessageGraph key={runId} events={directed} />
+      {showHandoffGraph ? <MessageGraph key={runId} events={directed} />
+        : <Link className="link small" to={`/r/${encodeURIComponent(runId)}#handoffs`}>Open this run’s directed handoffs ↗</Link>}
 
       <section className="card">
         <div className="card-title">Diff</div>

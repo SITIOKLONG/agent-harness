@@ -141,6 +141,7 @@ body {
 .run-row:hover { border-color: #4c727f; }
 .run-row.active { background: #112d37; border-color: #4c8290; }
 .review-row { overflow-wrap: anywhere; }
+.campaign-roadmap, .run-view .reasons { overflow-wrap: anywhere; }
 .diff, .feed { scrollbar-color: #335462 #0b151c; }
 .handoff-flow {
   background: linear-gradient(#badde911 1px, transparent 1px) 0 0 / 28px 28px,
@@ -175,4 +176,22 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   button, a { transition: none; }
+}
+
+.project-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--line, #593631);
+}
+.project-sections a {
+  padding: 10px 6px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+}
+.project-sections a[aria-current="page"] {
+  color: var(--gold);
+  border-color: currentColor;
 }

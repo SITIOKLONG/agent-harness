@@ -78,7 +78,7 @@ def wait(fn, seconds=20):
     pytest.fail(f"timed out waiting for {fn.__name__}")
 
 
-async def browser(ws_url, url, password, rows, state, evidence):
+async def browser(ws_url, url, password, rows, state, evidence, working=None):
     import websockets
 
     async with websockets.connect(ws_url, max_size=16 * 1024 * 1024) as ws:
@@ -114,12 +114,51 @@ async def browser(ws_url, url, password, rows, state, evidence):
         await call("Network.setExtraHTTPHeaders", headers={"Authorization": "Basic " + auth})
         await call("Emulation.setDeviceMetricsOverride", width=1440, height=1180,
                    deviceScaleFactor=1, mobile=False)
-        await call("Page.navigate", url=url)
-        await until("document.querySelectorAll('.fleet-instance .fleet-edge').length === 6")
+        if working:
+            await call("Page.navigate", url=url + "/p/project#fleet-topology")
+            await until("""document.querySelectorAll('#fleet-topology button[data-seat-role="builder"][data-seat-state="working"]').length === 2""")
+            assert await js("document.querySelectorAll('[aria-label=\"Project topology canvas\"]').length") == 1
+            assert await js("document.querySelectorAll('[aria-label=\"Fleet topology canvas\"]').length") == 0
+            for event in working:
+                to_slot = event["data"]["to_slot"]
+                from_slot = event["data"]["from_slot"]
+                endpoints = json.dumps([from_slot, to_slot])
+                route = f"""[...document.querySelectorAll('#fleet-topology .fleet-edge')].find(edge => {{
+                    const [from, to] = {endpoints};
+                    const a = JSON.parse(edge.dataset.fromSeat);
+                    const b = JSON.parse(edge.dataset.toSeat);
+                    return a[0] === 'seat' && b[0] === 'seat' && a[2] === from && b[2] === to;
+                 }})"""
+                await until(f"!!({route})")
+                await js(f"({route}).click()")
+                detail = "document.querySelector('[aria-label=\"Selected handoff messages\"]')"
+                assert await js(f"{detail}.querySelector('p').textContent") == event["message"]
+                assert (await js(f"{detail}.querySelector('a').href")).endswith(f"/r/{RUN}#handoffs")
+            seat = """document.querySelector('#fleet-topology button[data-seat-name="builder-2"]')"""
+            await js(f"{seat}.click()")
+            assert await js("""document.querySelector('[aria-label="Selected seat activity"] strong').textContent.includes('builder-2')""")
+            await shot("project-individual-seats.png")
+            await call("Emulation.setDeviceMetricsOverride", width=390, height=844,
+                       deviceScaleFactor=1, mobile=False)
+            assert await js("""(() => {
+              const box = document.querySelector('#fleet-topology .fleet-scroll');
+              box.scrollLeft = box.scrollWidth;
+              const seats = [...box.querySelectorAll('button[data-seat-kind="seat"]')].map(x => x.getBoundingClientRect());
+              return document.documentElement.scrollWidth === document.documentElement.clientWidth
+                && box.scrollWidth > box.clientWidth && box.scrollLeft > 0
+                && seats.every((a,i) => seats.slice(i+1).every(b =>
+                  a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+            })()""")
+            await shot("project-individual-seats-narrow.png")
+            return
+
+        await call("Page.navigate", url=url + "/fleet")
+        await until("document.querySelectorAll('.fleet-instance .fleet-edge').length >= 6")
         assert await js("document.querySelectorAll('[aria-label=\"Fleet topology canvas\"]').length") == 1
         ids = await js("[...document.querySelectorAll('[data-instance]')].map(x => x.dataset.instance)")
         assert ids == [row["instance_id"] for row in rows]
 
+        original_counts = {}
         for name, row in zip(("alpha", "beta"), rows, strict=True):
             # Both installs expose the same directed role names and run ID.
             selector = json.dumps(f'[data-instance="{row["instance_id"]}"]')
@@ -127,10 +166,13 @@ async def browser(ws_url, url, password, rows, state, evidence):
                       e["data"]["from_agent"] == "verify:smoke#0.2" and
                       e["data"]["to_agent"] == "integrate:child"]
             edge = f"""[...document.querySelector({selector}).querySelectorAll('.fleet-edge')]
-                .find(e => e.innerText.includes('verify:smoke#0.2 → integrate:child'))"""
-            assert await js(f"({edge})?.innerText.trim()") == "verify:smoke#0.2 → integrate:child · 1"
-            # This route points left, from Verification back to Control.
-            assert await js(f"({edge}).dataset.left") == "true"
+                .find(e => e.innerText.includes('verify:smoke#0.2 [stage] → integrate:child [stage]'))"""
+            assert await js(f"({edge})?.innerText.trim()") == "verify:smoke#0.2 [stage] → integrate:child [stage] · 1"
+            assert await js(f"({edge}).dataset.fromKind === 'stage' && ({edge}).dataset.toKind === 'stage'")
+            actual = await js(f"""[...document.querySelector({selector}).querySelectorAll('[data-seat-kind="seat"]')]
+                .map(el => el.dataset.seatName)""")
+            assert sorted(actual) == sorted(slot["name"] for slot in row["slots"])
+            original_counts[name] = await js(f"document.querySelector({selector}).querySelectorAll('.fleet-edge').length")
             await js(f"({edge}).click()")
             detail = 'document.querySelector(\'[aria-label="Selected handoff messages"]\')'
             assert await js(f"{detail}.querySelector('li p').textContent") == event["message"] == f"{name} child"
@@ -155,15 +197,15 @@ async def browser(ws_url, url, password, rows, state, evidence):
             .includes('Offline · retrying')""")
         assert await js(f"""document.querySelectorAll('[data-instance="{ids[1]}"] .fleet-edge').length""") == 0
         assert await js("!document.querySelector('[aria-label=\"Selected handoff messages\"]')")
-        assert await js(f"""document.querySelectorAll('[data-instance="{ids[0]}"] .fleet-edge').length""") == 3
+        assert await js(f"""document.querySelectorAll('[data-instance="{ids[0]}"] .fleet-edge').length""") == original_counts["alpha"]
         state("approve_alpha")
         await until("document.querySelectorAll('.fleet-edge').length === 0")
         await js("document.querySelector('.fleet-bar button').click()")
         await until("document.querySelectorAll('.fleet-track[data-tone=old]').length > 3")
         state("restart_beta")
-        await until(f"""document.querySelectorAll('[data-instance="{ids[1]}"] .fleet-edge').length === 3""")
+        await until(f"""document.querySelectorAll('[data-instance="{ids[1]}"] .fleet-edge').length >= {original_counts["beta"]}""")
         await call("Page.reload")
-        await until("document.querySelectorAll('.fleet-edge').length === 3")
+        await until(f"document.querySelectorAll('.fleet-edge').length >= {original_counts['beta']}")
         assert await js("document.querySelectorAll('.fleet-track[data-tone=old]').length") == 0
 
 
@@ -263,6 +305,24 @@ def test_release_fleet(tmp_path):
             api(p, "projects/project/queue", goal="Matching release display label")
         wait(lambda: active(alpha, "fast", "slow"))
         wait(lambda: len(items(beta)) == 3)
+        browser_log = stack.enter_context((tmp_path / "chrome.log").open("w"))
+        proc = subprocess.Popen(
+            [chrome, "--headless", "--disable-dev-shm-usage",
+             f"--user-data-dir={tmp_path / 'browser'}", f"--remote-debugging-port={chrome_port}",
+             "about:blank"], stdout=browser_log, stderr=browser_log)
+        stack.callback(stop, proc)
+        targets = wait(lambda: http.get(f"http://127.0.0.1:{chrome_port}/json").json())
+        page = next(t for t in targets if t["type"] == "page")
+
+        def builder_routes():
+            events = [e for e in api(alpha, f"runs/{RUN}/handoffs")
+                      if e["data"].get("topic") == "work_item" and e["data"].get("to_slot") in {"builder-1", "builder-2"}]
+            return events if len(events) == 2 and all(e["data"].get("from_slot") for e in events) else None
+
+        working = wait(builder_routes)
+        assert {event["data"]["to_slot"] for event in working} == {"builder-1", "builder-2"}
+        asyncio.run(browser(page["webSocketDebuggerUrl"], alpha["url"],
+                            alpha["values"]["DASHBOARD_PASSWORD"], [], None, tmp_path, working=working))
         assert items(alpha)["child"]["status"] == "pending"
         fast = worker("fast", "claim").raise_for_status().json()
         old = worker("slow", "claim", "old").raise_for_status().json()
@@ -314,14 +374,12 @@ def test_release_fleet(tmp_path):
                        for e in row["handoffs"])
         (tmp_path / "fleet-active.json").write_text(json.dumps(rows, indent=2))
 
-        browser_log = stack.enter_context((tmp_path / "chrome.log").open("w"))
-        proc = subprocess.Popen(
-            [chrome, "--headless", "--disable-dev-shm-usage",
-             f"--user-data-dir={tmp_path / 'browser'}", f"--remote-debugging-port={chrome_port}",
-             "about:blank"], stdout=browser_log, stderr=browser_log)
-        stack.callback(stop, proc)
-        targets = wait(lambda: http.get(f"http://127.0.0.1:{chrome_port}/json").json())
-        page = next(t for t in targets if t["type"] == "page")
+        # Use a fresh target for the registry tour. The first project has a live
+        # EventSource and may keep a disconnected DevTools session attached.
+        devtools = f"http://127.0.0.1:{chrome_port}"
+        first_page = page
+        page = http.put(devtools + "/json/new?about:blank").raise_for_status().json()
+        http.get(devtools + f"/json/close/{first_page['id']}").raise_for_status()
         actions = {"stop_beta": lambda: stop(beta["proc"]), "approve_alpha": lambda: approve(alpha),
                    "restart_beta": lambda: start(beta)}
         asyncio.run(browser(page["webSocketDebuggerUrl"], alpha["url"],

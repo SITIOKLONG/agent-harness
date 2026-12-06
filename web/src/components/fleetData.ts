@@ -1,12 +1,15 @@
+import type { ProjectProgress } from "./portfolioData";
 import type { AgentSlot, Ev, Manifest, Run } from "../types";
 
 export type FleetInstance = {
   instance_id: string;
+  projects?: ProjectProgress[];
   label?: string;
+  project_aliases?: Record<string, string>;
   dashboard_url: string;
-  status: "online" | "offline";
+  status: "online" | "offline" | "disabled";
   activity?: Ev[];
-  handoffs?: Ev[];
+  handoffs?: (Ev & { project?: string })[];
   active_runs?: Pick<Run, "id" | "goal" | "status">[];
   work_orders?: { run_id: string; id: string; summary?: string | null; owner: string | null; status: string }[];
   slots?: AgentSlot[];
@@ -28,8 +31,7 @@ export async function readFleet({ signal }: { signal: AbortSignal }): Promise<Fl
 }
 
 export function isFleetHandoff(ev: Ev): boolean {
-  return ev.kind === "handoff" && typeof ev.data?.from_agent === "string" &&
-    typeof ev.data?.to_agent === "string";
+  return ev.kind === "handoff" && !!ev.data;
 }
 
 export function eventTime(ts: string) {
@@ -54,7 +56,7 @@ export function localInstances(projects: Manifest[], runs: Run[], slots: AgentSl
       instance_id: `local:${project.name}`, label: project.name,
       dashboard_url: new URL(`/p/${encodeURIComponent(project.name)}`, window.location.origin).href,
       active_runs: runs.filter((run) => run.project === project.name && ACTIVE.has(run.status)),
-      slots: slots.filter((slot) => slot.run_id && runOwner.get(slot.run_id) === project.name),
+      slots: slots.filter((slot) => slot.project ? slot.project === project.name : slot.run_id && runOwner.get(slot.run_id) === project.name),
       activity: projectEvents, handoffs: projectEvents.filter(isFleetHandoff),
       local: true, status: "online",
     };

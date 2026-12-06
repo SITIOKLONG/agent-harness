@@ -65,6 +65,8 @@ export type Verdict = {
 };
 
 export type AgentSlot = {
+  project?: string;
+  seat_id?: string;
   role: string;
   name: string;
   status: string;
@@ -99,6 +101,7 @@ export type ReportInfo = {
 };
 
 export type Ev = {
+  project?: string;
   id: number | null;
   run_id: string;
   ts: string;
@@ -262,6 +265,8 @@ export type EvolutionSample = {
 
 export type PolicyEvolution = {
   enabled: boolean;
+  dashboard_audit?: { state: string; revision?: string; checked_at?: string;
+    checks: { key: string; description: string; passed: boolean }[] } | null;
   audit: { checked_at: string; checked_items: number; findings: { key: string; reason: string }[] } | null;
   policies: EvolutionPolicy[];
   samples: EvolutionSample[];

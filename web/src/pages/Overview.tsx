@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { FleetGraph } from "../components/FleetGraph";
 import { ACTIVE, eventKey, eventTime, formatClock, isFleetHandoff, localInstances, mergeFleetEvents, readFleet, runUrl, short } from "../components/fleetData";
+import { readPortfolio } from "../components/portfolioData";
 import { policyEvent, policyName, policyRole } from "../components/policyData";
 import { useEventStream } from "../hooks";
 import "../components/fleet.css";
@@ -13,7 +14,9 @@ export default function Overview() {
   const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.runs(), refetchInterval: 5000 });
   const agents = useQuery({ queryKey: ["agents"], queryFn: api.agents, refetchInterval: 3000 });
   const fleet = useQuery({ queryKey: ["fleet-registry"], queryFn: readFleet, refetchInterval: 5000, retry: 1 });
-  const local = fleet.data?.configured === false;
+  const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: readPortfolio, refetchInterval: 5000 });
+  const registered = fleet.data?.instances ?? [];
+  const local = !!fleet.data && !!portfolio.data && !registered.some(i => i.instance_id === portfolio.data.instance_id);
   const { events, connected } = useEventStream();
   const listed = runs.data ?? [];
   const localActive = listed.filter(({ status }) => ACTIVE.has(status));
@@ -29,7 +32,7 @@ export default function Overview() {
   });
   const localEvents = mergeFleetEvents([...(history.data ?? []), ...traffic.flatMap(({ data }) => data ?? []), ...events]);
   const slots = agents.data?.slots ?? [];
-  const instances = local ? localInstances(projects.data ?? [], listed, slots, localEvents) : fleet.data?.instances ?? [];
+  const instances = [...(local ? localInstances(projects.data ?? [], listed, slots, localEvents) : []), ...registered];
   const online = instances.filter(({ status }) => status === "online");
   const active = online.flatMap(({ slots, active_runs }) => {
     const ids = new Set((active_runs ?? []).map((run) => run.id));
@@ -54,7 +57,7 @@ export default function Overview() {
   const canvasStatus = fleet.isError ? "Registry unavailable. Any retained snapshot is not live." :
     fleet.isPending ? "Reading the Fleet registry…" :
     !instances.length ? "No registered installations or enabled local profiles." :
-    local ? "Local profiles · one shared execution pool. Only activity with a known project is shown here." : undefined;
+    local ? "Project teams and registered installations." : undefined;
 
   return (
     <div className="fleet-page">
@@ -73,7 +76,7 @@ export default function Overview() {
         <div><dd>{active.length}</dd><dt>Seats working now</dt></div>
         <div><dd>{activeRuns}</dd><dt>Active runs</dt></div>
         <div><dd>{scopedHandoffs.length}</dd><dt>Recorded handoffs in view</dt></div>
-        <div><dd>{online.length} / {instances.length}</dd><dt>{local ? "Local profiles online" : "Installations online"}</dt></div>
+        <div><dd>{online.length} / {instances.length}</dd><dt>Teams online</dt></div>
         <div><dd>{stats.data?.merged ?? "—"}</dd><dt>Local published runs</dt></div>
       </dl>
 

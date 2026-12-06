@@ -1,0 +1,45 @@
+.portfolio-page .portfolio-counters { grid-template-columns: repeat(4, minmax(0,1fr)); margin-bottom: 1.6rem; }
+.portfolio-tools { display:flex; align-items:center; gap:.7rem; flex-wrap:wrap; margin-bottom:1.2rem; }
+.portfolio-filters { display:flex; gap:2px; padding:3px; border:1px solid var(--line-2); background:#09131c; }
+.portfolio-tools button, .portfolio-tools input { font:inherit; color:var(--text); }
+.portfolio-tools button { cursor:pointer; border:1px solid transparent; background:transparent; padding:.55rem .85rem; }
+.portfolio-tools button[aria-pressed="true"] { border-color:#42828c; color:var(--cyan); background:#17313a; }
+.portfolio-tools input { min-width:8rem; width:15rem; padding:.58rem .8rem; margin-left:auto; background:var(--panel); border:1px solid var(--line-2); }
+.portfolio-tools .portfolio-refresh { border-color:var(--line-2); }
+.portfolio-refresh:disabled { opacity:.65; }
+.portfolio-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:1rem; }
+.portfolio-card { display:flex; flex-direction:column; min-width:0; padding:1.15rem 1.2rem .95rem; border:1px solid var(--line-2); border-top:2px solid var(--frame-edge); background:linear-gradient(145deg,#12232e,#0b151c 76%); overflow-wrap:anywhere; }
+.portfolio-card[data-state="Active"] { border-top-color:var(--cyan); }
+.portfolio-card[data-state="Blocked"], .portfolio-card[data-state="Approval needed"] { border-top-color:var(--amber); }
+.portfolio-card header, .portfolio-card footer, .roadmap-progress > div, .installation-status p { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.55rem; }
+.portfolio-card h2, .installation-status h2 { margin:0; color:var(--text); font-size:1.45rem; letter-spacing:-.035em; }
+.portfolio-card a { text-decoration:none; color:inherit; }
+.portfolio-card a:hover, .installation-status a:hover { color:var(--cyan); text-decoration:underline; }
+.project-state { font:600 .75rem var(--mono); color:var(--muted); border:1px solid var(--line-2); padding:.3rem .5rem; }
+[data-state="Active"] .project-state { color:var(--cyan); }
+[data-state="Approval needed"] .project-state, [data-state="Blocked"] .project-state { color:var(--amber); }
+.portfolio-card .installation, .project-label, .project-figures dt, .roadmap-progress > div, .portfolio-card footer small, .portfolio-card .last-result { font:.76rem var(--mono); color:var(--muted); }
+.project-focus { margin:1.15rem 0 .75rem; }
+.project-focus p { margin:.3rem 0 0; line-height:1.45; }
+.project-description { color:var(--muted); }
+.roadmap-progress { margin:.35rem 0 .5rem; }
+.roadmap-progress progress { margin-top:6px; height:5px; width:100%; accent-color:var(--cyan); }
+.portfolio-run-list { list-style:none; padding:0; margin:.4rem 0 .75rem; max-height:13rem; overflow:auto; }
+.portfolio-run-list a { display:flex; align-items:center; justify-content:space-between; gap:.5rem; color:var(--cyan); font:.8rem var(--mono); border-top:1px solid var(--line); padding:.55rem 0; }
+.portfolio-run-list span { color:var(--muted); }
+.project-figures { display:grid; grid-template-columns:repeat(3,1fr); gap:.7rem; margin:auto 0 0; padding:1rem 0; }
+.project-figures dd { margin:.1rem 0 0; font:600 1.15rem var(--mono); }
+.project-figures [data-alert="true"] { color:var(--amber); }
+.portfolio-card footer { border-top:1px solid var(--line); padding-top:.9rem; }
+.portfolio-card .open-topology { font-weight:600; color:var(--cyan); }
+.installation-status { margin-top:1.4rem; }
+.installation-status p { padding:.5rem 0; border-bottom:1px solid var(--line); color:var(--muted); }
+.nav .project-switch { min-width:0; max-width:13rem; background:var(--panel); color:var(--text); border:1px solid var(--line-2); font:inherit; padding:.35rem; }
+@media(max-width:650px) {
+  .portfolio-page .portfolio-counters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .portfolio-tools input { margin-left:0; flex:1; }
+  .portfolio-filters { flex-basis:100%; }
+  .portfolio-filters button { flex:1; padding:.45rem .25rem; }
+  .portfolio-card { padding:.95rem; }
+  .nav .project-switch { max-width:10.5rem; }
+}

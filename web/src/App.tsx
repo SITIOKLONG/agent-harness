@@ -1,13 +1,43 @@
 import { useQuery } from "@tanstack/react-query";
-import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "./api";
+import Dashboard from "./pages/Dashboard";
 import Library from "./pages/Library";
 import Overview from "./pages/Overview";
 import Project from "./pages/Project";
+import RemoteTeam from "./pages/RemoteTeam";
+import { readFleet } from "./components/fleetData";
+import { teamPath } from "./components/portfolioData";
 import RunDetail from "./pages/RunDetail";
 
-function TopBar() {
+function ProjectRoute() {
+  const { name = "" } = useParams();
+  const { hash } = useLocation();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const fleet = useQuery({ queryKey: ["fleet-registry"], queryFn: readFleet, refetchInterval: 5000 });
+  const local = projects.data?.find(p => p.name === name);
+  if (local?.enabled) return <Project key={name} />;
+  if (projects.isPending || fleet.isPending) return <p role="status">Locating project team…</p>;
+  const matches = (fleet.data?.instances ?? []).flatMap(i => Object.entries(i.project_aliases ?? {})
+    .filter(([, alias]) => alias === name).map(([profile]) => teamPath(i.instance_id, profile)));
+  if (matches.length === 1) return <Navigate replace to={matches[0] + hash} />;
+  if (local) return <Project key={name} />;
+  return <p role="status">Project team unavailable. <Link to="/">Open dashboard</Link></p>;
+}
+
+function TopBar() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const fleet = useQuery({ queryKey: ["fleet-registry"], queryFn: readFleet, refetchInterval: 5000 });
+  const local = projects.data ?? [];
+  const remote = (fleet.data?.instances ?? []).flatMap(i =>
+    Object.entries(i.project_aliases ?? {}).map(([profile, label]) => ({ label, path: teamPath(i.instance_id, profile) })));
+  const options = [
+    ...local.filter(p => p.enabled || !remote.some(r => r.label === p.name)).map(p => ({
+      label: p.name + (p.enabled ? "" : " · disabled"), path: `/p/${encodeURIComponent(p.name)}`,
+    })), ...remote,
+  ];
   const health = useQuery({
     queryKey: ["release-health"], queryFn: ({ signal }) => api.releaseHealth(signal),
     refetchInterval: 10000, retry: false,
@@ -24,16 +54,15 @@ function TopBar() {
           </svg>
         </span> agent-harness
       </Link>
-      <nav className="nav">
-        <NavLink to="/" end>
-          Fleet
-        </NavLink>
-        {(projects.data ?? []).map((p) => (
-          <NavLink key={p.name} to={`/p/${encodeURIComponent(p.name)}`}>
-            {p.name}
-            {!p.enabled && <span className="off"> off</span>}
-          </NavLink>
-        ))}
+      <nav className="nav" aria-label="Main navigation">
+        <NavLink to="/" end>Dashboard</NavLink>
+        <NavLink to="/fleet">Fleet</NavLink>
+        <select className="project-switch" aria-label="Open project"
+          value={options.find(p => pathname === p.path || pathname.startsWith(p.path + "/"))?.path ?? ""}
+          onChange={e => { if (e.target.value) navigate(e.target.value + "#fleet-topology"); }}>
+          <option value="">Open project…</option>
+          {options.map(p => <option value={p.path} key={p.path}>{p.label}</option>)}
+        </select>
       </nav>
       {revision && /^[0-9a-f]{40}$/.test(revision) && !health.isError && <div className="top-right">
         <span className="version" title={revision} aria-label={`Serving commit ${revision}`}>{revision.slice(0, 12)}</span>
@@ -49,8 +78,10 @@ export default function App() {
         <TopBar />
         <main>
           <Routes>
-            <Route path="/" element={<Overview />} />
-            <Route path="/p/:name" element={<Project />} />
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/fleet" element={<Overview />} />
+            <Route path="/p/:name" element={<ProjectRoute />} />
+            <Route path="/teams/:instance/:profile" element={<RemoteTeam />} />
             <Route path="/p/:name/library" element={<Library />} />
             <Route path="/r/:id" element={<RunDetail />} />
           </Routes>

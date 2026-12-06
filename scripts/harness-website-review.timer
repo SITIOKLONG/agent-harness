@@ -1,0 +1,11 @@
+[Unit]
+Description=Review the live agent-harness dashboard every five minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=5min
+AccuracySec=5s
+Unit=harness-website-review.service
+
+[Install]
+WantedBy=timers.target

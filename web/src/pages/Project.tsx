@@ -3,15 +3,14 @@ import { DeploymentPanel } from "../components/DeploymentPanel";
 import { EvolutionPanel } from "../components/EvolutionPanel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useLocation, useParams } from "react-router-dom";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { Pill } from "../components/Pill";
 import { ProjectQueue } from "../components/ProjectQueue";
 import { ProjectSwarm } from "../components/ProjectSwarm";
 import { SelfReview } from "../components/SelfReview";
 import { RunTree } from "../components/RunTree";
-import { RunView } from "../components/RunView";
+
 
 export default function Project() {
   const { name = "" } = useParams();
@@ -19,7 +18,7 @@ export default function Project() {
   const qc = useQueryClient();
   const [goal, setGoal] = useState("");
   const [parentId, setParentId] = useState("");
-  const [follow, setFollow] = useState(true);
+  const navigate = useNavigate();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const project = (projects.data ?? []).find((p) => p.name === name);
   const selfProject = project?.rsi_enabled ?? name === "agent-harness";
@@ -30,37 +29,32 @@ export default function Project() {
     refetchInterval: 2500,
   });
   const active = campaign.data?.status === "running" || campaign.data?.status === "stopping";
-  const [selected, setSelected] = useState<string | null>(null);
+
 
   const runs = useQuery({
     queryKey: ["runs", name],
     queryFn: () => api.lineage(name),
     refetchInterval: 4000,
   });
-  const agents = useQuery({ queryKey: ["agents"], queryFn: api.agents, refetchInterval: 3000 });
+  const agents = useQuery({ queryKey: ["project-agents", name], queryFn: () => api.projectAgents(name), refetchInterval: 3000 });
 
+  const section = hash === "#deployment" && selfProject ? "release"
+    : hash.startsWith("#policy-") || hash === "#self-review" ? "learning"
+    : ["#task-queue", "#campaign-lead", "#work", "#run-tree"].includes(hash) ? "work" : "team";
+  useEffect(() => { setParentId(""); setGoal(""); }, [name]);
   useEffect(() => {
-    if (!selected && runs.data?.length) setSelected(runs.data[0].id);
-  }, [runs.data, selected]);
-
-  useEffect(() => { setSelected(null); setParentId(""); setFollow(true); }, [name]);
-  useEffect(() => {
-    if (project && hash === "#policy-evolution") document.getElementById("policy-evolution")?.scrollIntoView();
+    if (hash && project) document.getElementById(hash.slice(1))?.scrollIntoView({ block: "nearest" });
   }, [hash, project]);
 
   const liveRun = selfProject ? (runs.data ?? []).find((run) =>
     run.cost.rsi_id === campaign.data?.id && run.cost.rsi_iteration === campaign.data?.iteration &&
     ["running", "queued", "waiting_approval"].includes(run.status)
   )?.id ?? campaign.data?.current_run : null;
-  useEffect(() => {
-    if (follow && liveRun && active) setSelected(liveRun);
-  }, [active, follow, liveRun]);
-
   const startCampaign = useMutation({
     mutationFn: () => api.startCampaign(
       goal.trim() || `Identify and verify the most consequential improvement for ${name}.`, parentId,
     ),
-    onSuccess: (value) => { setFollow(true); qc.setQueryData(["rsi"], value); },
+    onSuccess: (value) => qc.setQueryData(["rsi"], value),
   });
   const stopCampaign = useMutation({
     mutationFn: (id: string) => api.stopCampaign(id),
@@ -70,8 +64,7 @@ export default function Project() {
   const start = useMutation({
     mutationFn: () => api.start(name, goal || "improve the measured score", parentId),
     onSuccess: (run) => {
-      setFollow(false);
-      setSelected(run.id);
+      navigate(`/r/${encodeURIComponent(run.id)}`);
       setGoal("");
       qc.invalidateQueries({ queryKey: ["runs", name] });
       qc.invalidateQueries({ queryKey: ["runs"] });
@@ -89,24 +82,26 @@ export default function Project() {
         <div className="hero-right">
           {project && <Pill status={project.enabled ? "enabled" : "disabled"} />}
           <Link className="link" to={`/p/${encodeURIComponent(name)}/library`}>Results library</Link>
-          {project && selfProject && <Link className="link" to="#deployment">Deployments</Link>}
-          <div className="badges">
-            <span className="badge">{project?.backend ?? "—"}</span>
-            <span className="badge">{project?.worktree ?? "—"}</span>
-            {(project?.backtrack_limit ?? 0) > 0 &&
-              <span className="badge">{project?.backtrack_limit} automatic alternatives</span>}
-          </div>
         </div>
       </section>
 
-      <ProjectSwarm key={name} project={name} runs={runs.data ?? []} agents={agents.data} />
-      {project && <EvolutionPanel project={name} lead={agents.data?.slots.find((slot) =>
-        slot.role === "lead" && slot.status === "working" &&
-        (runs.data?.some((run) => run.id === slot.run_id) || (selfProject && slot.node === "lead:plan")))} />}
-      {project && selfProject && <DeploymentPanel key={name} project={name} />}
+      <nav className="project-sections" aria-label="Project views">
+        {([["team", "#fleet-topology", "Team"], ["work", "#work", "Work"],
+          ["learning", "#policy-evolution", "Lead & Red Team"],
+          ...(selfProject ? [["release", "#deployment", "Releases"]] : [])]).map(([key, to, label]) =>
+          <Link key={key} to={to} aria-current={section === key ? "page" : undefined}>{label}</Link>)}
+      </nav>
+      {section === "team" && <ProjectSwarm key={name} project={name} enabled={project?.enabled}
+        runs={runs.data ?? []} agents={agents.data} />}
+      {section === "learning" && project && <>
+        <EvolutionPanel project={name} lead={agents.data?.slots.find((slot) =>
+          slot.role === "lead" && slot.status === "working" &&
+          (runs.data?.some((run) => run.id === slot.run_id) || (selfProject && slot.node === "lead:plan")))} />
+        {selfProject && <div id="self-review"><SelfReview key={name} project={name} /></div>}
+      </>}
+      {section === "release" && project && selfProject && <DeploymentPanel key={name} project={name} />}
+      {section === "work" && <div id="work">
       <ProjectQueue key={name} project={name} enabled={!!project?.enabled} />
-
-      {selfProject && <SelfReview key={name} project={name} />}
 
       {selfProject && (
         <section className="card rsi-control" aria-label="Improvement campaign">
@@ -122,14 +117,9 @@ export default function Project() {
             {active && campaign.data && <button className="btn danger"
               disabled={campaign.data.status === "stopping" || stopCampaign.isPending}
               onClick={() => stopCampaign.mutate(campaign.data!.id)}>Stop after current round</button>}
-            {liveRun && <button className="btn" onClick={() => { setFollow(true); setSelected(liveRun); }}>
-              Follow current run
-            </button>}
-            {campaign.data?.last_published &&
-              <button className="btn" onClick={() => {
-                setFollow(false);
-                setSelected(campaign.data!.last_published);
-              }}>Last published</button>}
+            {liveRun && active && <Link className="btn" to={`/r/${liveRun}`}>Follow current run</Link>}
+            {campaign.data?.last_published && <Link className="btn"
+              to={`/r/${campaign.data.last_published}`}>Last published</Link>}
           </div>
           {campaign.data && <CampaignRoadmap key={campaign.data.id} campaign={campaign.data} />}
           {(campaign.error || startCampaign.error || stopCampaign.error) &&
@@ -165,22 +155,13 @@ export default function Project() {
         {start.error && <div className="err small">{String(start.error)}</div>}
       </section>
 
-      <div className="project-grid">
-        <section className="card runs-list">
-          <div className="card-title">Run tree</div>
-          {runs.error && <div className="err small">{String(runs.error)}</div>}
-          <RunTree runs={runs.data ?? []} selected={selected} onSelect={(id) => { setFollow(false); setSelected(id); }} />
-          {!runs.data?.length && <div className="empty">no runs yet</div>}
-        </section>
-
-        <section>
-          {selected ? (
-            <RunView runId={selected} />
-          ) : (
-            <div className="card empty">select a run, or start one above.</div>
-          )}
-        </section>
-      </div>
+      <section id="run-tree" className="card runs-list">
+        <div className="card-title">Run tree</div>
+        {runs.error && <div className="err small">{String(runs.error)}</div>}
+        <RunTree runs={runs.data ?? []} selected={null} onSelect={(id) => navigate(`/r/${encodeURIComponent(id)}`)} />
+        {!runs.isPending && !runs.data?.length && <div className="empty">No runs yet</div>}
+      </section>
+      </div>}
     </>
   );
 }

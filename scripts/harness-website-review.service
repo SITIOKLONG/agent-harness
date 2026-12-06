@@ -1,0 +1,17 @@
+[Unit]
+Description=Read-only agent-harness website inspection
+After=network-online.target swarm-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/
+EnvironmentFile=/etc/agent-harness/website-review.env
+UMask=0077
+LimitCORE=0
+TimeoutStartSec=70s
+KillMode=control-group
+IPAddressDeny=any
+IPAddressAllow=10.37.138.81/32
+ExecStart=/usr/local/libexec/agent-harness-website-review/publish_dashboard_review.py

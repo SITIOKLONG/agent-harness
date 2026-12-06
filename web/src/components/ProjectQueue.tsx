@@ -30,7 +30,7 @@ export function ProjectQueue({ project, enabled }: { project: string; enabled: b
   });
   const error = queue.error || add.error || skip.error || triage.error;
   return (
-    <section className="card" aria-label="Task queue">
+    <section className="card" id="task-queue" aria-label="Task queue">
       <div className="card-title">Task queue</div>
       <form className="row" onSubmit={(event) => {
         event.preventDefault();

@@ -211,3 +211,60 @@
   .fleet-page .fleet-scroll::before { content: "Scroll across to see all roles"; position: sticky; left: 12px; display: block; width: max-content; margin-top: 10px; font-size: 11px; color: var(--fleet-muted); }
 }
 .fleet-policy-section { margin: 16px 0; }
+
+/* Seat schematic. The outer graph scrolls; every card and labeled edge lane has its own space. */
+.fleet-page .fleet-seat-grid {
+  position: relative; isolation: isolate; min-width: 680px; padding: 0;
+  background:
+    linear-gradient(#6dd3df13 1px, transparent 1px) 0 0 / 26px 26px,
+    linear-gradient(90deg, #6dd3df13 1px, transparent 1px) 0 0 / 26px 26px,
+    #08151d;
+}
+.fleet-seat-wires { position: absolute; inset: 0; pointer-events: none; }
+.fleet-seat-wires g > path { fill: none; stroke: #6fe5ef; stroke-width: 1.35; opacity: .78; }
+.fleet-seat-wires g[data-tone="old"] > path { stroke-dasharray: 4 4; opacity: .35; }
+.fleet-page .fleet-seat-group {
+  position: absolute; inset-inline: 0; padding: 0;
+  border-top: 1px solid var(--fleet-line);
+}
+.fleet-page .fleet-seat-group .fleet-instance-heading {
+  position: sticky; z-index: 6; left: 0;
+  max-width: 100cqw; min-height: 44px; max-height: 54px;
+  padding: 8px 44px 7px 16px; margin: 0; align-items: center;
+  border-bottom: 1px solid #31505c;
+  background: #101e27;
+}
+.fleet-seat-group .fleet-instance-state { margin-left: 0; }
+.fleet-agent-seat {
+  --seat-tone: var(--muted);
+  position: absolute; z-index: 3; display: grid; align-content: center; gap: 4px;
+  min-width: 0; padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--seat-tone), #10202a 63%);
+  border-left: 2px solid var(--seat-tone); background: #10202a; color: var(--text);
+  text-align: left; cursor: pointer;
+}
+.fleet-agent-seat:is(:hover,[aria-pressed="true"]) { border-color: var(--seat-tone); background: #18303b; }
+.fleet-agent-seat[data-seat-state="working"] { --seat-tone: var(--cyan); }
+.fleet-agent-seat[data-seat-role="lead"] { --seat-tone: var(--gold); }
+.fleet-agent-seat[data-seat-role="red_team"] { --seat-tone: var(--red); }
+.fleet-agent-seat:not([data-seat-kind="seat"]) { border-style: dashed; background: #111c24; }
+.fleet-seat-role { color: var(--seat-tone); font: 650 10px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .05em; }
+.fleet-seat-name { display: block; font: 700 12px/1.3 var(--mono); color: var(--text); }
+.fleet-agent-seat a:hover { color: var(--cyan); text-decoration: underline; }
+.fleet-agent-seat small { color: var(--muted); font: 11px/1.2 var(--display); }
+.fleet-agent-seat[data-seat-state="working"] small { color: var(--cyan); }
+.fleet-agent-seat :is(.fleet-seat-role, .fleet-seat-name, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-page .fleet-seat-track { --route-color: var(--cyan); max-width: 244px; z-index: 4; }
+.fleet-page .fleet-seat-track[data-tone="old"] { --route-color: var(--muted); }
+.fleet-page .fleet-seat-track .fleet-wire-preview { max-width: 244px; }
+.fleet-project-graph { margin-top: .9rem; }
+.fleet-project-graph #fleet-topology { scroll-margin-top: 1rem; }
+.fleet-project-graph .fleet-topology { margin-bottom: 17px; }
+.fleet-project-graph .project-current-work { display: grid; gap: 4px; margin: 0 0 .65rem; padding: .55rem 0; }
+.project-current-work code { color: var(--muted); }
+.fleet-page .fleet-seat-traffic li { grid-template-columns: auto minmax(0, 1fr); }
+.project-swarm-details > summary { cursor: pointer; color: var(--cyan); margin-bottom: 1rem; }
+@media (max-width: 760px) {
+  .fleet-page .fleet-seat-group .fleet-instance-heading { flex-wrap: nowrap; }
+  .fleet-page .fleet-seat-group .fleet-current-order { display: none; }
+}
