@@ -262,7 +262,7 @@ async def test_independent_reviewer_cannot_cite_unexecuted_check(monkeypatch):
     from swarm import rsi_acceptance as acceptance
 
     async def get_candidate(_):
-        return SimpleNamespace(status="merged", project="agent-harness", cost={"published_ref": "a" * 40})
+        return SimpleNamespace(status="merged", project="agent-harness", cost={"published_ref": "a" * 40, "base_ref": "b" * 40})
 
     async def nodes(_):
         return [{"name": "verify:full", "status": "done",

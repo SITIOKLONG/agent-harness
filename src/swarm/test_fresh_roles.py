@@ -80,14 +80,14 @@ async def test_followup_uses_fresh_provider_calls_and_project_scoped_context(tmp
 
                 async def communicate(self, stdin=None):
                     calls.append((argv, Path(cwd), stdin))
-                    if stdin is not None:
+                    if "read-only" in argv:
                         return json.dumps({
                             "goal": "ignored model goal", "summary": task,
                             "focus_files": ["candidate.txt"], "hints": [hint],
                         }).encode(), b""
                     if "--standalone" in argv:
                         self.returncode = 1  # Exercise the compatibility fallback too.
-                        return b"", b"unsupported option"
+                        return b"", b"unknown option --standalone"
                     (Path(cwd) / "candidate.txt").write_text("synthetic edit\n")
                     return b"synthetic builder result", b""
 
@@ -97,9 +97,9 @@ async def test_followup_uses_fresh_provider_calls_and_project_scoped_context(tmp
         # No verify command is configured, so the real graph prunes without running a gate.
         assert await graph.execute_run(followup.id) == "pruned"
 
-        (strategist,) = [call for call in calls if call[2] is not None]
+        (strategist,) = [call for call in calls if "read-only" in call[0]]
         args, _, stdin = strategist
-        assert args[:3] == ("fake-codex", "exec", "--ephemeral")
+        assert args[:5] == ("fake-codex", "-a", "never", "exec", "--ephemeral")
         prompt = stdin.decode()
         assert f"PROJECT: {manifest.name}\nGOAL: {followup.goal}\n" in prompt
         assert f"HUMAN STEERING: {steering}\n" in prompt
@@ -111,17 +111,19 @@ async def test_followup_uses_fresh_provider_calls_and_project_scoped_context(tmp
             *(f"- {run.id} status=queued best_score=None" for run in reversed(fillers)),
         ]
 
-        (codex,) = [args for args, _, stdin in calls if args[0] == "fake-codex" and stdin is None]
-        assert codex[:3] == ("fake-codex", "exec", "--ephemeral")
+        (codex_call,) = [call for call in calls if "workspace-write" in call[0]]
+        codex, _, codex_stdin = codex_call
+        assert codex[:5] == ("fake-codex", "-a", "never", "exec", "--ephemeral")
+        assert codex[-1] == "-" and codex_stdin is not None
         opencode = [args for args, _, _ in calls if args[0] == "fake-opencode"]
         fresh_run = ("run", "--model", graph.settings.opencode_model, "--auto", "--format", "json")
         assert [args[1:-1] for args in opencode] == [("--standalone", *fresh_run), fresh_run]
-        for args in (codex, *opencode):
-            assert all(item in args[-1] for item in (followup.goal, task, hint, "candidate.txt"))
+        for builder_prompt in (codex_stdin.decode(), *(arg[-1] for arg in opencode)):
+            assert all(item in builder_prompt for item in (followup.goal, task, hint, "candidate.txt"))
 
         for argv, cwd, stdin in calls:
             assert not {"resume", "--resume", "--session", "--continue"}.intersection(argv)
-            if stdin is None:
+            if "read-only" not in argv:
                 assert cwd.parent == runs_dir / followup.id
             outgoing = "\n".join((*argv, (stdin or b"").decode()))
             for forbidden in (

@@ -911,10 +911,22 @@ async def approve_run(run_id: str, approved: bool = True) -> str:
     checkpoint = await graph.aget_state({"configurable": {"thread_id": run_id}})
     if not checkpoint.next:
         raise ValueError("Approval checkpoint is unavailable. Re-run from the pinned base.")
-    final = await graph.ainvoke(
-        Command(resume={"approved": approved}),
-        {"configurable": {"thread_id": run_id}},
-    )
+    # The checkpoint only supplies evidence to resume. The database claim is
+    # shared by direct and queue approvals so neither caller can approve twice.
+    async with Session.begin() as session:
+        result = await session.execute(update(Run).where(
+            Run.id == run_id, Run.status == "waiting_approval",
+        ).values(status="running"))
+        if not result.rowcount:
+            raise ValueError("Approval was already handled")
+    try:
+        final = await graph.ainvoke(
+            Command(resume={"approved": approved}),
+            {"configurable": {"thread_id": run_id}},
+        )
+    except Exception:
+        await update_run(run_id, status="failed")
+        raise
     status = final.get("status", "failed")
     if "__interrupt__" in final:
         status = "waiting_approval"

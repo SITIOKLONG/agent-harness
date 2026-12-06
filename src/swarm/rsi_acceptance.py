@@ -52,6 +52,7 @@ async def _judge(payload: dict) -> Assessment:
 async def evaluate(work: dict, candidate_id: str) -> Assessment:
     candidate = await get_run(candidate_id)
     revision = candidate.cost.get("published_ref") if candidate else None
+    base = candidate.cost.get("base_ref") if candidate else None
     if not candidate or candidate.status != "merged" or not re.fullmatch(r"[0-9a-f]{40,64}", revision or ""):
         return repair("There is no verified immutable candidate revision.", "Produce a publishable candidate.")
     full = next((n for n in reversed(await list_nodes(candidate_id))
@@ -67,8 +68,12 @@ async def evaluate(work: dict, candidate_id: str) -> Assessment:
         )
     try:
         manifest = load_manifest(candidate.project)
-        patch = await _run(["git", "-C", manifest.repo or "", "show", "--no-ext-diff",
-                            "--format=", "--patch", revision, "--"], timeout=20)
+        if not re.fullmatch(r"[0-9a-f]{40,64}", base or "") or base == revision:
+            return repair("The candidate has no distinct pinned parent revision.",
+                          "Record the exact parent and candidate revisions.")
+        await _run(["git", "-C", manifest.repo or "", "merge-base", "--is-ancestor", base, revision], timeout=20)
+        patch = await _run(["git", "-C", manifest.repo or "", "diff", "--no-ext-diff", "--no-textconv",
+                            base, revision, "--"], timeout=20)
         if not patch.strip():
             return repair("The candidate has no reviewable change.", "Produce a substantive candidate change.")
         result = await _judge({

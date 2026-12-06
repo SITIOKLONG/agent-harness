@@ -184,19 +184,8 @@ async def _run(manifest: Manifest, run_id: str) -> None:
 
 
 async def approve(manifest: Manifest, run_id: str, approved: bool) -> str:
-    # Claim the approval before resuming the graph so a stale/double request
-    # cannot rerun publication after the next queue task has been dispatched.
-    async with Session.begin() as session:
-        claimed = await session.execute(update(Run).where(
-            Run.id == run_id, Run.status == "waiting_approval",
-        ).values(status="running"))
-        if not claimed.rowcount:
-            raise ValueError("The queue run is not waiting for approval")
-    try:
-        status = await approve_run(run_id, approved)
-    except Exception:
-        await update_run(run_id, status="failed")
-        raise
+    # The graph is the single atomic claimant for direct and queued approvals.
+    status = await approve_run(run_id, approved)
     if status == "merged":
         await advance(manifest)
     return status
