@@ -31,11 +31,19 @@ def main() -> int:
 
     sub.add_parser("serve", help="start the API + dashboard")
     sub.add_parser("info", help="list profiles")
+    audit = sub.add_parser("audit-handoffs", help="inspect persisted handoff ownership (read-only)")
+    audit.add_argument("--run-id", help="limit the audit to one claimed run")
 
     args = parser.parse_args()
 
     if args.cmd == "run":
         return asyncio.run(_run(args.project, args.goal))
+
+    if args.cmd == "audit-handoffs":
+        from .handoff_audit import audit_handoffs
+
+        print(json.dumps(asyncio.run(audit_handoffs(args.run_id)), indent=2))
+        return 0
 
     if args.cmd == "serve":
         import uvicorn

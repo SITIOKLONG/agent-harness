@@ -123,7 +123,8 @@ def build_graph(manifest: Manifest, run_id: str):
             try:
                 if feedback:
                     await handoff(run_id, f"{state['backtracked_from']}/prune", name,
-                                  "backtrack_feedback", feedback, to_slot=slot_name)
+                                  "backtrack_feedback", feedback, to_slot=slot_name,
+                                  to_agent_id=slot.agent_id)
                 spec = await strategist.strategize(
                     state.get("goal", ""), history, state.get("steering", ""), manifest,
                     search_feedback=feedback, alternative=alternative,
@@ -134,7 +135,8 @@ def build_graph(manifest: Manifest, run_id: str):
                 await emit(node=name, role="strategist", message=spec.summary or spec.goal,
                            data={**spec.model_dump(), "slot": slot_name, "model": model})
                 outcome = "done"
-                return {"spec": spec.model_dump(), "slot": slot_name, "node": name}
+                return {"spec": spec.model_dump(), "slot": slot_name, "node": name,
+                        "agent_id": slot.agent_id}
             except Exception as exc:
                 await end(nid, name, "strategist", "failed", detail=str(exc)[:1000])
                 if not alternative:
@@ -168,10 +170,11 @@ def build_graph(manifest: Manifest, run_id: str):
                 await handoff(
                     run_id, plan["node"], name, "task_spec", spec.summary or spec.goal,
                     from_slot=plan.get("slot"), to_slot=slot.name,
+                    from_agent_id=plan.get("agent_id"), to_agent_id=slot.agent_id,
                 )
                 if state.get("error"):
                     await handoff(run_id, "verify:smoke", name, "retry_feedback",
-                                  state["error"], to_slot=slot.name)
+                                  state["error"], to_slot=slot.name, to_agent_id=slot.agent_id)
                 result = await coding.build(
                     manifest, wt, spec, state.get("error"), run_id, attempt, variant=i
                 )
@@ -200,6 +203,7 @@ def build_graph(manifest: Manifest, run_id: str):
                     "diff": diff,
                     "changed": changed,
                     "slot": slot.name,
+                    "agent_id": slot.agent_id,
                     "node_id": nid,
                     "summary": result.summary,
                 }
@@ -265,7 +269,8 @@ def build_graph(manifest: Manifest, run_id: str):
             name = f"verify:smoke#{attempt}.{c['index']}"
             nid = await begin(name, "verifier", c.get("worktree"))
             await handoff(run_id, f"build#{attempt}.{c['index']}", name,
-                          "candidate", c.get("summary", ""), from_slot=c.get("slot"))
+                          "candidate", c.get("summary", ""), from_slot=c.get("slot"),
+                          from_agent_id=c.get("agent_id"))
             m = await verify.run(
                 manifest, "smoke", run_id, c["worktree"], attempt, candidate=c["index"]
             )
@@ -414,10 +419,12 @@ def build_graph(manifest: Manifest, run_id: str):
             outcome = "failed"
             try:
                 await handoff(run_id, "verify:medium", name, "metrics",
-                              f"medium score={m.score}", to_slot=slot.name)
+                              f"medium score={m.score}", to_slot=slot.name,
+                              to_agent_id=slot.agent_id)
                 await handoff(run_id, f"build#{state.get('attempt', 0)}.{w['index']}", name,
                               "candidate_diff", w.get("summary", ""),
-                              from_slot=w.get("slot"), to_slot=slot.name)
+                              from_slot=w.get("slot"), to_slot=slot.name,
+                              from_agent_id=w.get("agent_id"), to_agent_id=slot.agent_id)
                 verdict = await red_team.review(
                     manifest,
                     w.get("diff", ""),
@@ -450,7 +457,7 @@ def build_graph(manifest: Manifest, run_id: str):
                     data={**verdict.model_dump(), "lens": label, "slot": slot.name},
                 )
                 await handoff(run_id, name, "red_team", "review_verdict",
-                              verdict.decision, from_slot=slot.name)
+                              verdict.decision, from_slot=slot.name, from_agent_id=slot.agent_id)
                 outcome = "done"
                 return {
                     **verdict.model_dump(),
@@ -596,7 +603,8 @@ def build_graph(manifest: Manifest, run_id: str):
         outcome = "failed"
         try:
             await handoff(run_id, "publish", "writer", "published_run",
-                          "Verified result for report", to_slot=slot.name)
+                          "Verified result for report", to_slot=slot.name,
+                          to_agent_id=slot.agent_id)
             info = await writer.write_report(run_id, dict(state), manifest)
             await end(nid, "writer", "writer", "done", detail=json.dumps(info)[:2000])
             await emit(
