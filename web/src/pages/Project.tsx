@@ -89,7 +89,7 @@ export default function Project() {
         </div>
       </section>
 
-      <ProjectSwarm project={name} runs={runs.data ?? []} agents={agents.data} />
+      <ProjectSwarm key={name} project={name} runs={runs.data ?? []} agents={agents.data} />
       <ProjectQueue key={name} project={name} enabled={!!project?.enabled} />
 
       {selfProject && (

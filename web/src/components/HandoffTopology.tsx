@@ -10,6 +10,7 @@ import {
 import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { aggregateHandoffs, preview } from "../handoffs";
+import type { StreamStatus } from "../hooks";
 import type { Ev } from "../types";
 
 function column(agent: string) {
@@ -33,6 +34,7 @@ export function HandoffTopology({
   loading = false,
   error,
   embedded = false,
+  streamStatus,
 }: {
   project: string;
   events: Ev[];
@@ -41,6 +43,7 @@ export function HandoffTopology({
   loading?: boolean;
   error?: string;
   embedded?: boolean;
+  streamStatus?: StreamStatus;
 }) {
   const navigate = useNavigate();
   const edges = useMemo(() => aggregateHandoffs(events), [events]);
@@ -88,6 +91,11 @@ export function HandoffTopology({
     >
       <div className="card-title" id={titleId}>
         <span>{title}</span>
+        {streamStatus && (
+          <span role="status" className={streamStatus === "Connected" ? "live on" : "live"}>
+            {streamStatus}
+          </span>
+        )}
         <span className="muted mono">
           {project} · {edges.length} route{edges.length === 1 ? "" : "s"} · {events.length} message
           {events.length === 1 ? "" : "s"}

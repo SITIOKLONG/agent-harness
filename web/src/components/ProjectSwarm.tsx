@@ -35,7 +35,7 @@ export function ProjectSwarm({
     refetchInterval: 10000,
   });
 
-  const { events: live, connected } = useEventStream(undefined, (event) => {
+  const { events: live, connected, status } = useEventStream(undefined, (event) => {
     if (!runIds.has(event.run_id)) return;
     qc.invalidateQueries({ queryKey: ["project-handoffs", project] });
     qc.invalidateQueries({ queryKey: ["project-events", project] });
@@ -99,6 +99,7 @@ export function ProjectSwarm({
         id="topology"
         project={project}
         title="Swarm topology"
+        streamStatus={status}
         events={projectHandoffs}
         loading={handoffs.isLoading}
         error={handoffs.error ? String(handoffs.error) : undefined}
