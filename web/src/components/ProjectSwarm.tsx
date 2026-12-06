@@ -37,6 +37,12 @@ export function ProjectSwarm({
 
   const { events: live, connected, status } = useEventStream(undefined, (event) => {
     if (!runIds.has(event.run_id)) return;
+    // Run lifecycle frames don't carry structured run status. Refetch only
+    // this project's lineage instead of interpreting the display message.
+    if (event.role === "orchestrator" && !event.node &&
+        (event.kind === "status" || event.kind === "error")) {
+      qc.invalidateQueries({ queryKey: ["runs", project], exact: true });
+    }
     qc.invalidateQueries({ queryKey: ["project-handoffs", project] });
     qc.invalidateQueries({ queryKey: ["project-events", project] });
   });
