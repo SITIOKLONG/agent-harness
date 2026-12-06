@@ -15,8 +15,9 @@ from .. import rsi, task_queue
 from ..agents import pool
 from ..config import settings
 from ..db import Session
+from ..desk import Desk
 from ..events import bus
-from ..graph import approve_run, execute_run
+from ..graph import approve_run, execute_run, resume_desk_run
 from ..models import EventRow
 from ..profiles import ProfileError, list_manifests, load_manifest
 from ..store import (
@@ -187,6 +188,24 @@ async def handoffs(run_id: str):
             EventRow.run_id == run_id, EventRow.kind == "handoff"
         ).order_by(EventRow.id)
         return [_event(row) for row in (await session.scalars(stmt)).all()]
+
+
+@router.get("/runs/{run_id}/work-items")
+async def work_items(run_id: str):
+    if not await get_run(run_id):
+        raise HTTPException(404, "run not found")
+    return list((await Desk(run_id).items()).values())
+
+
+@router.post("/runs/{run_id}/resume")
+async def resume_desk(run_id: str):
+    if not await get_run(run_id):
+        raise HTTPException(404, "run not found")
+    try:
+        status = await resume_desk_run(run_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"status": status}
 
 
 @router.get("/runs/{run_id}")

@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import PurePosixPath
+import subprocess
+from contextlib import suppress
+from functools import partial
+from pathlib import Path, PurePosixPath
 
+from . import desk
 from .agents import pool
+from .config import settings
 from .messages import handoff
 from .schemas import CooperativePlan, Manifest, TaskSpec, WorkItem
 from .tools import coding, guard, worktree
-
-_TERMINAL_FAILURES = {"failed", "blocked", "conflict"}
 
 
 def _overlap(a: list[str], b: list[str]) -> bool:
@@ -47,51 +50,111 @@ async def matches_commit(path: str, commit: str) -> bool:
     )
 
 
-async def run(manifest: Manifest, run_id: str, state: dict, *, begin, end, emit, smoke) -> dict:
+def _pick(wt, lock_fd, head, commit):
+    # Keep the local scheduler lock inherited by Git if this process dies
+    # during a write. No detached Git writer may race crash recovery.
+    def git(*args):
+        result = subprocess.run(["git", "-C", wt.path, *args], capture_output=True,
+                                text=True, timeout=10, pass_fds=(lock_fd,))
+        if result.returncode:
+            raise RuntimeError(result.stderr[-1000:])
+        return result.stdout.strip()
+
+    def marker(name):
+        return Path(git("rev-parse", "--path-format=absolute", "--git-path", name)).exists()
+
+    def clean_at(expected):
+        return (git("symbolic-ref", "--short", "HEAD") == wt.branch
+                and git("rev-parse", "HEAD") == expected
+                and not git("status", "--porcelain")
+                and not marker("CHERRY_PICK_HEAD") and not marker("sequencer"))
+
+    if not clean_at(head):
+        raise desk.Ambiguous("Integration worktree differs from durable Desk head")
+    try:
+        git("cherry-pick", commit)
+    except RuntimeError as exc:
+        conflicted = bool(git("ls-files", "--unmerged"))
+        if marker("CHERRY_PICK_HEAD"):
+            git("cherry-pick", "--abort")
+        if not clean_at(head):
+            raise desk.Ambiguous("Could not restore integration worktree after cherry-pick") from exc
+        return ("conflict" if conflicted else "failed"), None, str(exc)
+    return "integrated", git("rev-parse", "HEAD"), ""
+
+
+async def run(manifest: Manifest, run_id: str, state: dict, *, begin, end, smoke,
+              resume=False) -> dict:
+    with desk.local_lock(run_id) as lock_fd:
+        try:
+            return await _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd)
+        finally:
+            await desk.Desk(run_id).recover(orphaned=True)
+
+
+async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
     if manifest.worktree != "git":
         raise ValueError("cooperative mode requires Git worktrees")
     plan = CooperativePlan.model_validate(state["task_spec"])
     _validate(plan)
     original = await worktree.resolve_commit(manifest.repo or "", state.get("base_ref") or "HEAD")
-    integration = await worktree.create(manifest, run_id, "-integration", original)
-    head = original
     source = state["plans"][0]
     items = {item.id: item for item in plan.items}
     indices = {item.id: i for i, item in enumerate(plan.items)}
-    statuses: dict[str, dict] = {}
+    board = desk.Desk(run_id)
+    head = await board.initialize(original, {k: item.model_dump() for k, item in items.items()})
+    integration_path = Path(settings.runs_dir).resolve() / run_id / "work-integration"
+    branch = f"swarm/{run_id}-integration"
+    if integration_path.exists():
+        integration = worktree.Worktree(str(integration_path), manifest.repo, "git", branch)
+    elif head == original:
+        integration = await worktree.create(manifest, run_id, "-integration", original)
+    else:
+        raise desk.Ambiguous("Integrated worktree is missing")
+    markers = [Path((await _git(integration, "rev-parse", "--path-format=absolute",
+                                "--git-path", name)).strip())
+               for name in ("CHERRY_PICK_HEAD", "sequencer")]
+    if (any(marker.exists() for marker in markers)
+            or not await matches_commit(integration.path, head)
+            or (await _git(integration, "symbolic-ref", "--short", "HEAD")).strip() != branch
+            or await _git(integration, "status", "--porcelain")):
+        raise desk.Ambiguous("Integration worktree differs from durable Desk head")
 
-    async def status(item: WorkItem, value: str, detail: str = "", **fields) -> dict:
-        row = {
-            **item.model_dump(), **statuses.get(item.id, {}),
-            **fields, "status": value, "detail": detail,
-        }
-        statuses[item.id] = row
-        await emit(node=f"work:{item.id}", role="orchestrator", kind="work_item",
-                   message=f"{item.id}: {value}" + (f" — {detail}" if detail else ""),
-                   data={"work_item": row})
-        return row
+    await board.recover(orphaned=True, retry=resume)
 
-    async def produce(item: WorkItem, base: str) -> dict:
+    async def heartbeat(key, generation):
+        while True:
+            await asyncio.sleep(desk.LEASE_SECONDS / 3)
+            if not await board.change(key, generation, "renew"):
+                return
+
+    async def produce(item: WorkItem) -> None:
         name = f"build:{item.id}"
         index = indices[item.id]
-        wt = None
+        wt = pulse = None
         try:
             slot = await pool.acquire("builder", run_id, name)
-            outcome = "failed"
+            outcome = "done"
             nid = None
             try:
                 owner, agent_id = slot.name, slot.agent_id
-                row = await status(item, "building", owner=owner)
-                wt = await worktree.create(manifest, run_id, f"-item-{item.id}", base)
+                claim = await board.claim(item.id, owner)
+                if not claim:
+                    return
+                row, base = claim
+                generation = row["generation"]
+                pulse = asyncio.create_task(heartbeat(item.id, generation))
+                wt = await worktree.create(manifest, run_id, f"-item-{item.id}-{generation}", base)
                 nid = await begin(name, "builder", wt.path)
                 before = guard.snapshot(wt.path)
                 await handoff(run_id, source["node"], name, "work_item", item.summary,
                               from_slot=source.get("slot"), to_slot=owner,
                               from_agent_id=source.get("agent_id"), to_agent_id=agent_id,
                               work_item=row)
+                prerequisites = await board.items() if item.depends_on else {}
                 for dependency in item.depends_on:
                     await handoff(run_id, f"integrate:{dependency}", name, "prerequisite",
-                                  f"{dependency} integrated at {statuses[dependency]['commit']}",
+                                  f"{dependency} integrated at {prerequisites[dependency]['commit']}",
                                   to_slot=owner, to_agent_id=agent_id, work_item=row)
                 spec = TaskSpec(goal=item.summary, summary=item.summary, focus_files=item.scope,
                                 hints=[f"Project goal: {plan.goal}", item.acceptance,
@@ -120,75 +183,74 @@ async def run(manifest: Manifest, run_id: str, state: dict, *, begin, end, emit,
                 outcome = "blocked" if isinstance(exc, guard.GuardError) else "failed"
                 if nid:
                     await end(nid, name, "builder", outcome, detail=str(exc)[:1000])
-                return {"status": outcome, "detail": str(exc)[:1000]}
+                if pulse is None:
+                    raise
+                await board.change(item.id, generation, "release", failure=(outcome, exc))
+                return
             finally:
                 await pool.release(slot, outcome)
 
             # Verification is part of this item's pipeline, not a batch graph edge.
-            row = await status(item, "verifying")
-            candidate = await smoke({"worktree": wt.path, "index": index, "source": name,
-                                     "slot": owner, "agent_id": agent_id,
-                                     "summary": result.summary, "work_item": row, "commit": commit}, 0)
+            row = await board.change(item.id, generation, "verify")
+            if not row:
+                return
+            try:
+                candidate = await smoke({"worktree": wt.path, "index": index, "source": name,
+                                         "slot": owner, "agent_id": agent_id,
+                                         "summary": result.summary, "work_item": row,
+                                         "commit": commit}, 0)
+            except Exception as exc:
+                await board.change(item.id, generation, "release", failure=("failed", exc))
+                return
             if not candidate["passed"]:
-                return {"status": "failed", "detail": (
-                    candidate["metrics"].get("error") or "smoke gate failed")[:1000]}
-            return {"status": "verified", "commit": commit}
-        except Exception as exc:
-            return {"status": "failed", "detail": str(exc)[:1000]}
+                reason = candidate["metrics"].get("error") or "smoke gate failed"
+                await board.change(item.id, generation, "release", failure=("failed", reason))
+                return
+            row = await board.change(item.id, generation, "verified", commit=commit)
+            if not row:
+                return
+            await handoff(run_id, f"verify:smoke#0.{index}", f"integrate:{item.id}",
+                          "verified_item", item.summary, work_item=row)
+            await board.change(item.id, generation, "integrate",
+                               publish=partial(_pick, integration, lock_fd))
         finally:
+            if pulse:
+                pulse.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pulse
             if wt:
                 await worktree.remove(wt)
 
-    for item in plan.items:
-        await status(item, "pending", "awaiting prerequisites" if item.depends_on else "")
-
-    pending = dict(items)
     active: dict[asyncio.Task, WorkItem] = {}
     async with asyncio.TaskGroup() as group:
-        while pending or active:
-            for key, item in list(pending.items()):
+        while True:
+            statuses = await board.items()
+            pending = [item for item in plan.items if statuses[item.id]["status"] == "pending"
+                       and item not in active.values()]
+            for item in pending:
                 deps = [statuses[dep]["status"] for dep in item.depends_on]
-                if any(s in _TERMINAL_FAILURES for s in deps):
-                    await status(item, "blocked", "prerequisite did not integrate")
-                    del pending[key]
-                elif all(s == "integrated" for s in deps):
-                    other = next((a.id for a in active.values() if _overlap(a.scope, item.scope)), None)
-                    if other:
-                        detail = f"overlapping scope with {other}; waiting for its outcome"
-                        if statuses[key]["detail"] != detail:
-                            await status(item, "pending", detail)
-                        continue
-                    active[group.create_task(produce(item, head))] = item
-                    del pending[key]
+                if any(s in desk.FAILED for s in deps):
+                    await board.claim(item.id, "")  # Atomically records a blocked prerequisite.
+                elif all(s == "integrated" for s in deps) and not any(
+                    _overlap(a.scope, item.scope) for a in active.values()
+                ):
+                    active[group.create_task(produce(item))] = item
             if not active:
-                continue  # Propagate newly blocked prerequisites through the validated DAG.
+                if any(any(statuses[d]["status"] in desk.FAILED for d in item.depends_on)
+                       for item in pending):
+                    continue
+                break
             finished, _ = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
-            for task in sorted(finished, key=lambda t: indices[active[t].id]):
-                item = active.pop(task)
-                result = task.result()
-                if result["status"] != "verified":
-                    await status(item, result["status"], result["detail"])
-                    continue
-                row = await status(item, "integrating")
-                node = f"integrate:{item.id}"
-                await handoff(run_id, f"verify:smoke#0.{indices[item.id]}", node,
-                              "verified_item", item.summary, work_item=row)
-                try:
-                    await _git(integration, "cherry-pick", result["commit"])
-                except RuntimeError as exc:
-                    conflicted = bool(await _git(integration, "ls-files", "--unmerged"))
-                    try:
-                        await worktree.resolve_commit(integration.path, "CHERRY_PICK_HEAD")
-                    except RuntimeError:
-                        if conflicted or not await matches_commit(integration.path, head):
-                            raise
-                    else:
-                        await _git(integration, "cherry-pick", "--abort")
-                    await status(item, "conflict" if conflicted else "failed", str(exc)[:1000])
-                    continue
-                head = await worktree.resolve_commit(integration.path)
-                await status(item, "integrated", commit=head)
+            for task in finished:
+                del active[task]
 
+    await board.recover()
+    statuses = await board.items()
+    if any(row["status"] == "interrupted" for row in statuses.values()):
+        raise desk.Interrupted("Desk item interrupted. Explicit resume required")
+    head = await board.head()
+    if not await matches_commit(integration.path, head):
+        raise desk.Ambiguous("Integration worktree differs from durable Desk head")
     if head == original:
         return {"status": "blocked", "error": "no cooperative work item integrated",
                 "winner": {}, "work_items": list(statuses.values())}

@@ -116,3 +116,26 @@ class QueueTask(Base):
     priority: Mapped[int] = mapped_column(Integer, default=0)
     run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id"), unique=True)
     skipped: Mapped[bool] = mapped_column(default=False)
+
+
+class DeskRun(Base):
+    __tablename__ = "desk_runs"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    base: Mapped[str] = mapped_column(String(64))
+    head: Mapped[str] = mapped_column(String(64))
+
+
+class DeskItem(Base):
+    __tablename__ = "desk_items"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("desk_runs.run_id"), primary_key=True)
+    item_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    spec: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(32), default="pending")
+    owner: Mapped[str | None] = mapped_column(String(64))
+    generation: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[float | None] = mapped_column(Float)
+    verified_commit: Mapped[str | None] = mapped_column(String(64))
+    commit: Mapped[str | None] = mapped_column(String(64))
+    detail: Mapped[str] = mapped_column(String(1000), default="")

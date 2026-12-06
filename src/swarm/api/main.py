@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from .. import task_queue
 from ..config import settings
 from ..db import init_db
+from ..desk import recover_orphans
 from ..graph import close_checkpointer, init_checkpointer
 from ..rsi import recover_campaigns
 from ..store import recover_agents, recover_runs
@@ -25,6 +26,7 @@ logging.basicConfig(level=settings.log_level.upper())
 async def lifespan(app: FastAPI):
     await init_db()
     await recover_runs()
+    await recover_orphans()
     await recover_campaigns()
     await recover_agents()
     await init_checkpointer()

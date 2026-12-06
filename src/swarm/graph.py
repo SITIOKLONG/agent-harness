@@ -7,12 +7,15 @@ from contextlib import AsyncExitStack
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
+from sqlalchemy import update
 
-from . import cooperative
+from . import cooperative, desk
 from .agents import pool
 from .config import settings
+from .db import Session
 from .events import bus
 from .messages import handoff
+from .models import Run
 from .search import backtrack, starting_ref
 from .profiles import load_manifest
 from .roles import publisher, red_team, strategist, writer
@@ -78,7 +81,7 @@ def _metric(state: dict, key: str) -> Metrics:
     return Metrics(**(state.get(key) or {}))
 
 
-def build_graph(manifest: Manifest, run_id: str):
+def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
     saver = _saver
     if saver is None:
         from langgraph.checkpoint.memory import MemorySaver
@@ -363,7 +366,8 @@ def build_graph(manifest: Manifest, run_id: str):
 
     async def cooperate(state: SwarmState):
         return await cooperative.run(
-            manifest, run_id, state, begin=begin, end=end, emit=emit, smoke=smoke_candidate,
+            manifest, run_id, state, begin=begin, end=end, smoke=smoke_candidate,
+            resume=resume_desk,
         )
 
     async def debug(state: SwarmState):
@@ -745,6 +749,10 @@ async def _execute_one(run_id: str) -> tuple[str, str | None]:
             },
             {"configurable": {"thread_id": run_id}},
         )
+    except desk.Interrupted as exc:
+        await update_run(run_id, status="interrupted")
+        await bus.publish(run_id, role="orchestrator", kind="status", message=str(exc))
+        return "interrupted", None
     except Exception as exc:
         log.exception("run %s failed", run_id)
         await update_run(run_id, status="failed")
@@ -789,5 +797,37 @@ async def approve_run(run_id: str, approved: bool = True) -> str:
     status = final.get("status", "failed")
     if "__interrupt__" in final:
         status = "waiting_approval"
+    await update_run(run_id, status=status)
+    return status
+
+
+async def resume_desk_run(run_id: str) -> str:
+    run = await get_run(run_id)
+    if run is None:
+        raise ValueError("Run not found")
+    manifest = load_manifest(run.project)
+    if manifest.builder_mode != "cooperative" or run.status not in {"interrupted", "failed"}:
+        raise ValueError("Run is not an interrupted cooperative build")
+    graph = build_graph(manifest, run_id, resume_desk=True)
+    config = {"configurable": {"thread_id": run_id}}
+    checkpoint = await graph.aget_state(config)
+    if checkpoint.next != ("cooperate",):
+        raise ValueError("No resumable cooperative checkpoint")
+    async with Session.begin() as session:
+        result = await session.execute(update(Run).where(
+            Run.id == run_id, Run.status == run.status,
+        ).values(status="running"))
+        if not result.rowcount:
+            raise ValueError("Run status changed before resume")
+    try:
+        final = await graph.ainvoke(None, config)
+        status = "waiting_approval" if "__interrupt__" in final else final.get("status", "failed")
+    except desk.Interrupted as exc:
+        status = "interrupted"
+        await bus.publish(run_id, role="orchestrator", kind="status", message=str(exc))
+    except Exception as exc:
+        status = "failed"
+        log.exception("Desk resume failed for %s", run_id)
+        await bus.publish(run_id, role="orchestrator", kind="error", message=str(exc)[:2000])
     await update_run(run_id, status=status)
     return status

@@ -47,12 +47,16 @@ class EventBus:
             await session.refresh(row)
             ev.id = row.id
 
+        self.broadcast(ev)
+        return ev
+
+    def broadcast(self, ev: Event) -> None:
+        """Fan out an already committed event."""
         for q in list(self._subs):
             try:
                 q.put_nowait(ev)
             except asyncio.QueueFull:
                 pass
-        return ev
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=1000)
