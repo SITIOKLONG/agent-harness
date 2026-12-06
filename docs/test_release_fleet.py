@@ -134,6 +134,10 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             await until("!!document.querySelector('#fleet-topology .fleet-map-message')")
             assert await js(wires) == 0
             assert await js("document.querySelectorAll('#fleet-topology .fleet-role-desk .fleet-edge').length === document.querySelectorAll('#fleet-topology .fleet-edge').length")
+            assert await js("""[...document.querySelectorAll('#fleet-topology .fleet-route-preview')].every(preview => {
+              const box = preview.getBoundingClientRect(), desk = preview.closest('[data-desk]').getBoundingClientRect();
+              return box.width > 0 && box.left >= desk.left && box.right <= desk.right + 1;
+            })""")
             await shot("project-default-layout.png")
 
             await js("document.querySelector('#fleet-topology .fleet-map-message').click()")
