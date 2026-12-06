@@ -13,9 +13,13 @@ class SwarmState(TypedDict, total=False):
     worktree: str
     diff: str
     changed: list[str]
+    candidates: list[dict]
+    winner: dict
+    red_verdicts: list[dict]
     m_smoke: dict
     m_medium: dict
     m_full: dict
     red: dict
+    report: dict
     status: str
     error: str

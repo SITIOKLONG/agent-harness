@@ -16,8 +16,9 @@ async def test_mock_run_reaches_merged():
     nodes = await list_nodes(run.id)
     names = {n["name"] for n in nodes}
     assert "strategize" in names
-    assert "build#0" in names
-    assert "verify:smoke" in names
+    assert any(name.startswith("build#0.") for name in names)
+    assert any(name.startswith("verify:smoke#0.") for name in names)
+    assert any(name.startswith("red_team#") for name in names)
 
     # the guard must never be bypassed by the mock builder
     assert all(n["status"] != "blocked" for n in nodes)

@@ -1,4 +1,4 @@
-import type { Manifest, Run, RunDetail, Stats } from "./types";
+import type { AgentsData, Manifest, Run, RunDetail, Stats } from "./types";
 import type { Ev } from "./types";
 
 async function json<T>(res: Response): Promise<T> {
@@ -14,6 +14,7 @@ export const api = {
       (r) => json<Run[]>(r),
     ),
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunDetail>(r)),
+  agents: () => fetch("/api/agents").then((r) => json<AgentsData>(r)),
   events: (runId?: string, limit = 200) =>
     fetch(`/api/events?limit=${limit}${runId ? `&run_id=${encodeURIComponent(runId)}` : ""}`).then(
       (r) => json<Ev[]>(r),

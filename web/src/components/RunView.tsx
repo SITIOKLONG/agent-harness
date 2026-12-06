@@ -52,9 +52,20 @@ export function RunView({ runId }: { runId: string }) {
   if (q.error) return <div className="empty err">{String(q.error)}</div>;
   if (!q.data) return null;
 
-  const { run, nodes, verdict } = q.data;
+  const { run, nodes, verdict, verdicts = [], report } = q.data;
   const metrics = pickMetrics(nodes);
   const diffNode = [...nodes].reverse().find((n) => n.diff);
+
+  const builds = nodes.filter((n) => n.name.startsWith("build#"));
+  const smokes = nodes.filter((n) => n.name.startsWith("verify:smoke#"));
+  const candidateRows = builds.map((b) => {
+    const idx = b.name.split(".").pop();
+    return {
+      build: b,
+      smoke: smokes.find((s) => s.name.endsWith(`.${idx}`)),
+    };
+  });
+  const reviews = verdicts.filter((v) => v.lens && v.lens !== "aggregate");
 
   return (
     <div className="run-view">
@@ -67,8 +78,46 @@ export function RunView({ runId }: { runId: string }) {
         <div className="run-head-right">
           <Pill status={run.status} />
           <span className={connected ? "live on" : "live"}>{connected ? "live" : "offline"}</span>
+          {report?.pdf && (
+            <a className="btn" href={`/api/runs/${run.id}/report.pdf`} target="_blank" rel="noreferrer">
+              open PDF report
+            </a>
+          )}
+          {!report?.pdf && report?.tex && (
+            <a className="btn" href={`/api/runs/${run.id}/report.tex`} target="_blank" rel="noreferrer">
+              open LaTeX report
+            </a>
+          )}
         </div>
       </div>
+
+      <section className="card">
+        <div className="card-title">
+          Candidates
+          <span className="muted mono">{candidateRows.length} builders</span>
+        </div>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>build</th>
+              <th>smoke score</th>
+              <th>summary</th>
+            </tr>
+          </thead>
+          <tbody>
+            {candidateRows.map(({ build, smoke }, i) => (
+              <tr key={build.id}>
+                <td className="mono">{i}</td>
+                <td><Pill status={build.status} /></td>
+                <td className="mono">{smoke?.score ?? "—"}</td>
+                <td className="muted">{(build.detail || "").slice(0, 160)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {candidateRows.length === 0 && <div className="empty">no builder candidates yet</div>}
+      </section>
 
       <section className="card">
         <div className="card-title">Pipeline</div>
@@ -122,6 +171,18 @@ export function RunView({ runId }: { runId: string }) {
                   <ul className="reasons risk">
                     {verdict.risks.map((r, i) => <li key={i}>{r}</li>)}
                   </ul>
+                </>
+              )}
+              {reviews.length > 0 && (
+                <>
+                  <div className="sub-title">reviews</div>
+                  {reviews.map((v, i) => (
+                    <div className="review-row" key={i}>
+                      <Pill status={v.decision} />
+                      <span className="mono muted">{v.lens}</span>
+                      <span className="review-reason">{(v.reasons || [])[0]}</span>
+                    </div>
+                  ))}
                 </>
               )}
             </>

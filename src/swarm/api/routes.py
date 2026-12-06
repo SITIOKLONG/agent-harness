@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sse_starlette.sse import EventSourceResponse
 
+from ..agents import pool
 from ..config import settings
 from ..db import Session
 from ..events import bus
@@ -20,6 +23,8 @@ from ..store import (
     get_run,
     get_stats,
     get_verdict,
+    get_verdicts,
+    list_agent_runs,
     list_nodes,
     list_runs,
     update_run,
@@ -98,11 +103,55 @@ async def run_detail(run_id: str):
     run = await get_run(run_id)
     if not run:
         raise HTTPException(404, "run not found")
+    report: dict = {}
+    report_path = Path(settings.runs_dir).resolve() / run_id / "report.json"
+    if report_path.exists():
+        try:
+            report = json.loads(report_path.read_text())
+        except Exception:
+            report = {}
     return {
         "run": run.model_dump(),
         "nodes": await list_nodes(run_id),
         "verdict": await get_verdict(run_id),
+        "verdicts": await get_verdicts(run_id),
+        "report": report,
     }
+
+
+@router.get("/agents")
+async def agents():
+    return {
+        "slots": pool.snapshot(),
+        "capacities": pool.capacities(),
+        "recent": await list_agent_runs(50),
+    }
+
+
+@router.get("/runs/{run_id}/report")
+async def report_info(run_id: str):
+    path = Path(settings.runs_dir).resolve() / run_id / "report.json"
+    if not path.exists():
+        raise HTTPException(404, "no report for this run")
+    return json.loads(path.read_text())
+
+
+@router.get("/runs/{run_id}/report.pdf")
+async def report_pdf(run_id: str):
+    path = Path(settings.runs_dir).resolve() / run_id / "report.pdf"
+    if not path.exists():
+        raise HTTPException(404, "no PDF report")
+    return FileResponse(path, media_type="application/pdf", filename=f"{run_id}.pdf")
+
+
+@router.get("/runs/{run_id}/report.tex")
+async def report_tex(run_id: str):
+    path = Path(settings.runs_dir).resolve() / run_id / "report.tex"
+    if not path.exists():
+        raise HTTPException(404, "no TeX report")
+    return FileResponse(
+        path, media_type="application/x-tex", filename=f"{run_id}.tex"
+    )
 
 
 @router.post("/runs/{run_id}/steer")

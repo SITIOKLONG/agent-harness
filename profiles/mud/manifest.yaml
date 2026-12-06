@@ -38,6 +38,7 @@ roles:
   builder: true
   red_team: true
   publisher: true
+  writer: true
 score: min
 invariants: |
   - The 10 walking sequences are held out. They must never enter fitting.

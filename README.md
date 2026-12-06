@@ -29,6 +29,9 @@ the engine.
   stream, steering box, approve/reject.
 - **GPU worker** for a remote box (rl-ip): three slots, per-job `CUDA_VISIBLE_DEVICES`, token
   auth.
+- **Parallel fleet**: 3–5 builders and 3–5 red-team reviewers per attempt, with a live
+  `working`/`resting` agent registry.
+- **Writer**: merged runs get a LaTeX report and (with TeX installed) a PDF.
 - **Mock profile** that exercises every path without a GPU or an API key.
 
 ## Quick start (local)

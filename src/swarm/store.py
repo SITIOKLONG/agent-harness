@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, update
 
 from .db import Session
-from .models import EventRow, NodeRun, Run, VerdictRow
+from .models import AgentRow, EventRow, NodeRun, Run, VerdictRow
 from .schemas import RunInfo, Stats
 
 
@@ -137,11 +137,14 @@ async def recent_runs(project: str, limit: int = 8) -> list[dict]:
     return out
 
 
-async def add_verdict(run_id: str, decision: str, reasons: list, risks: list, confidence: float):
+async def add_verdict(
+    run_id: str, decision: str, reasons: list, risks: list, confidence: float, lens: str = ""
+):
     async with Session() as session:
         row = VerdictRow(
             run_id=run_id,
             decision=decision,
+            lens=lens,
             reasons=reasons,
             risks=risks,
             confidence=confidence,
@@ -155,7 +158,7 @@ async def get_verdict(run_id: str) -> dict | None:
         stmt = (
             select(VerdictRow)
             .where(VerdictRow.run_id == run_id)
-            .order_by(VerdictRow.created_at.desc())
+            .order_by(VerdictRow.created_at.desc(), VerdictRow.id.desc())
             .limit(1)
         )
         row = (await session.execute(stmt)).scalars().first()
@@ -163,10 +166,89 @@ async def get_verdict(run_id: str) -> dict | None:
             return None
         return {
             "decision": row.decision,
+            "lens": row.lens or "",
             "reasons": row.reasons or [],
             "risks": row.risks or [],
             "confidence": row.confidence,
         }
+
+
+async def get_verdicts(run_id: str) -> list[dict]:
+    async with Session() as session:
+        stmt = (
+            select(VerdictRow)
+            .where(VerdictRow.run_id == run_id)
+            .order_by(VerdictRow.created_at, VerdictRow.id)
+        )
+        rows = (await session.execute(stmt)).scalars().all()
+        return [
+            {
+                "decision": r.decision,
+                "lens": r.lens or "",
+                "reasons": r.reasons or [],
+                "risks": r.risks or [],
+                "confidence": r.confidence,
+            }
+            for r in rows
+        ]
+
+
+async def add_agent(
+    run_id: str, role: str, name: str, node: str, model: str = "", meta: dict | None = None
+) -> str:
+    async with Session() as session:
+        row = AgentRow(
+            id=uuid.uuid4().hex[:12],
+            run_id=run_id,
+            role=role,
+            name=name,
+            node=node,
+            model=model,
+            status="working",
+            meta=meta or {},
+        )
+        session.add(row)
+        await session.commit()
+        return row.id
+
+
+async def finish_agent(agent_id: str, status: str) -> None:
+    async with Session() as session:
+        row = await session.get(AgentRow, agent_id)
+        if not row:
+            return
+        row.status = status
+        row.ended_at = datetime.now(UTC)
+        await session.commit()
+
+
+async def list_agent_runs(limit: int = 50) -> list[dict]:
+    async with Session() as session:
+        stmt = select(AgentRow).order_by(AgentRow.started_at.desc()).limit(limit)
+        rows = (await session.execute(stmt)).scalars().all()
+        return [
+            {
+                "id": r.id,
+                "run_id": r.run_id,
+                "role": r.role,
+                "name": r.name,
+                "status": r.status,
+                "node": r.node,
+                "model": r.model,
+                "started_at": r.started_at,
+                "ended_at": r.ended_at,
+            }
+            for r in rows
+        ]
+
+
+async def recover_agents() -> int:
+    async with Session() as session:
+        result = await session.execute(
+            update(AgentRow).where(AgentRow.status == "working").values(status="interrupted")
+        )
+        await session.commit()
+        return result.rowcount or 0
 
 
 async def recover_runs() -> int:

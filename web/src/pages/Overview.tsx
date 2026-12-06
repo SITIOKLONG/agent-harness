@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { AgentsPanel } from "../components/AgentsPanel";
 import { EventFeed } from "../components/EventFeed";
 import { FleetGraph } from "../components/FleetGraph";
 import { Pill } from "../components/Pill";
@@ -12,6 +13,10 @@ export default function Overview() {
   const stats = useQuery({ queryKey: ["stats"], queryFn: api.stats, refetchInterval: 5000 });
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.runs(), refetchInterval: 5000 });
+  const agents = useQuery({ queryKey: ["agents"], queryFn: api.agents, refetchInterval: 3000 });
+  const slots = agents.data?.slots ?? [];
+  const working = (role: string) => slots.filter((s) => s.role === role && s.status === "working").length;
+  const count = (role: string) => slots.filter((s) => s.role === role).length;
 
   const { events, connected } = useEventStream(undefined, () => {
     qc.invalidateQueries({ queryKey: ["stats"] });
@@ -53,6 +58,10 @@ export default function Overview() {
             running={stats.data?.running ?? 0}
             merged={stats.data?.merged ?? 0}
             blocked={stats.data?.blocked ?? 0}
+            buildersWorking={working("builder")}
+            builderSlots={count("builder") || 3}
+            redWorking={working("red_team")}
+            redSlots={count("red_team") || 3}
           />
         </section>
         <section className="card">
@@ -63,6 +72,16 @@ export default function Overview() {
           <EventFeed events={[...stream].slice(-120).reverse()} />
         </section>
       </div>
+
+      <section className="card">
+        <div className="card-title">
+          Agents
+          <span className="muted mono">
+            {working("builder") + working("red_team") + working("strategist") + working("writer")} working
+          </span>
+        </div>
+        <AgentsPanel data={agents.data} />
+      </section>
 
       <div className="grid two">
         <section className="card">

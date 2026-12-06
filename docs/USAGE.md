@@ -14,6 +14,22 @@ The API and the built dashboard are the same service. Put Caddy in front if you 
 
 ## 2. What you are looking at
 
+**Agents**
+
+The dashboard has an **Agents** panel: every role slot is shown as `working` or `resting`.
+`BUILDER_SLOTS` and `RED_TEAM_SLOTS` are real concurrency limits; the graph fans out to that
+many builders and red-team reviewers per attempt.
+
+Current model routing (override in `.env`):
+
+| role | default |
+|---|---|
+| Strategist ×1 | Codex `gpt-6.2-sol`, reasoning `high` |
+| Builders ×3–5 | round-robin **Codex `gpt-6.2-sol`** and **OpenCode `deepseek-v4.1-flash`** |
+| Red team ×3–5 | round-robin **DeepSeek `deepseek-flash`** and **Codex `gpt-6.2-sol`**, 5 adversarial lenses |
+| Writer ×1 | DeepSeek `deepseek-flash` → LaTeX + PDF |
+| Verifier / Publisher | deterministic, not an LLM |
+
 **Fleet (`/`)**
 
 | panel | meaning |
@@ -39,6 +55,9 @@ The API and the built dashboard are the same service. Put Caddy in front if you 
 - **Steering**: write a sentence for the next strategy step (e.g. “don’t touch the friction term; focus on the landing”).
 - **Live events**: the full structured log; the same rows are in the `events` table.
 - **Diff**: exactly what the builder changed in the worktree.
+- **Report**: merged runs get a `writer` node that produces `runs/<id>/report.tex` and, when
+  `xelatex`/`pdflatex` is available, `report.pdf`. Use the **open PDF report** button on the
+  run page, or `GET /api/runs/<id>/report.pdf` / `/report.tex`.
 
 ## 3. Reading a run
 

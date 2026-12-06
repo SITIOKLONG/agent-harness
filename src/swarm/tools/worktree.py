@@ -34,17 +34,17 @@ async def _run(cmd: list[str], cwd: str | None = None, timeout: int = 180) -> st
     return out.decode(errors="replace")
 
 
-async def create(manifest: Manifest, run_id: str) -> Worktree:
+async def create(manifest: Manifest, run_id: str, suffix: str = "") -> Worktree:
     if not manifest.repo:
         raise ValueError(f"profile {manifest.name} has no repo")
     repo = Path(manifest.repo).resolve()
-    path = Path(settings.runs_dir).resolve() / run_id / "work"
+    path = Path(settings.runs_dir).resolve() / run_id / f"work{suffix}"
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         shutil.rmtree(path)
 
     if manifest.worktree == "git":
-        branch = f"swarm/{run_id}"
+        branch = f"swarm/{run_id}{suffix}"
         await _run(["git", "-C", str(repo), "worktree", "add", "-B", branch, str(path)])
         return Worktree(path=str(path), repo=str(repo), mode="git", branch=branch)
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .. import codex_llm
+from ..config import settings
 from ..llm import llm_available, structured
 from ..schemas import Manifest, TaskSpec
 
@@ -16,22 +18,23 @@ Rules:
 """
 
 
+def _heuristic(goal: str, manifest: Manifest) -> TaskSpec:
+    return TaskSpec(
+        goal=goal,
+        summary="Make one minimal change that could improve the measured score.",
+        hints=[
+            "Keep the change small and explainable.",
+            "Do not touch protected files or evaluation code.",
+        ],
+    )
+
+
 async def strategize(
     goal: str,
     history: list[dict],
     steering: str,
     manifest: Manifest,
 ) -> TaskSpec:
-    if not llm_available():
-        return TaskSpec(
-            goal=goal,
-            summary="Make one minimal change that could improve the measured score.",
-            hints=[
-                "Keep the change small and explainable.",
-                "Do not touch protected files or evaluation code.",
-            ],
-        )
-
     lines = [f"PROJECT: {manifest.name}", f"GOAL: {goal}"]
     if steering:
         lines.append(f"HUMAN STEERING: {steering}")
@@ -43,4 +46,24 @@ async def strategize(
             f"- {r.get('id')} status={r.get('status')} best_score={r.get('best_score')}"
         )
     lines.append("ALLOWED PATHS: " + (", ".join(manifest.allow) or "(not restricted)"))
-    return await structured(TaskSpec, SYSTEM, "\n".join(lines))
+    user = "\n".join(lines)
+
+    if settings.strategist_backend == "codex":
+        try:
+            return await codex_llm.structured(
+                TaskSpec,
+                SYSTEM,
+                user,
+                model=settings.strategist_model,
+                effort=settings.strategist_effort,
+            )
+        except Exception:
+            pass
+
+    if llm_available():
+        try:
+            return await structured(TaskSpec, SYSTEM, user)
+        except Exception:
+            pass
+
+    return _heuristic(goal, manifest)

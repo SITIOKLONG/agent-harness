@@ -34,6 +34,30 @@ class Settings(BaseSettings):
     worker_url: str = ""
     worker_token: str = ""
 
+    builder_slots: int = 3
+    red_team_slots: int = 3
+    strategist_slots: int = 1
+    red_team_policy: str = "majority"  # any | majority
+
+    # ── model routing ────────────────────────────────────────────────
+    strategist_backend: str = "codex"  # codex | deepseek
+    strategist_model: str = "gpt-6.2-sol"
+    strategist_effort: str = "high"
+    builder_backends: str = "codex,opencode"  # comma separated, round-robin
+    opencode_bin: str = "opencode"
+    opencode_model: str = "opencode/deepseek-v4.1-flash-free"
+    red_team_backends: str = "deepseek,codex"
+    red_team_codex_model: str = "gpt-6.2-sol"
+    red_team_effort: str = "high"
+
+    # ── writer / report ──────────────────────────────────────────────
+    report_enabled: bool = True
+    writer_backend: str = "deepseek"  # deepseek | codex
+    writer_model: str = "deepseek-flash"
+    writer_codex_model: str = "gpt-6.2-sol"
+    writer_effort: str = "high"
+    pdf_engine: str = "xelatex"
+
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     dashboard_user: str = "admin"
     dashboard_password: str = ""

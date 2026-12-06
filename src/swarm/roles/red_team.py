@@ -4,10 +4,12 @@ from pathlib import Path
 
 from langchain_core.tools import StructuredTool
 
+from .. import codex_llm
+from ..config import settings
 from ..llm import llm_available, react
 from ..schemas import Manifest, Metrics, RedVerdict
 
-SYSTEM = """You are the RED TEAM. Your only job is to prove that a claimed
+BASE = """You are the RED TEAM. Your only job is to prove that a claimed
 improvement is fake, unsafe, or not reproducible.
 
 You receive a diff, a metrics object, and the project invariants. Use the tools
@@ -16,23 +18,41 @@ if you need to read a file or the metrics again. Then return a verdict.
 Block if ANY of these is true:
 - The verifier, evaluation code, protected files, or data were modified.
 - Metrics did not actually improve over the parent (or there is no parent baseline).
-- The change only games the reported metric (e.g. hard-coding, leakage, caching).
+- The change only games the reported metric (hard-coding, leakage, caching, scorer knobs).
 - Hard constraints failed or are missing.
 - The diff is empty or unrelated to the goal.
 - The result is within noise and no seed/uncertainty information is provided.
 
 If PARENT SCORE is None, this is the baseline run: approve a real, relevant diff that passes,
 but say explicitly that no comparison exists yet.
-
-Approve only if the change is minimal, explainable, and the evidence is real.
-Be adversarial, specific, and cite the diff or metric you are attacking.
 """
 
+LENSES = {
+    "metric-gaming": (
+        "FOCUS THIS REVIEW: metric gaming. Hunt for hard-coded scores, reading the metrics file, "
+        "caching, tuning a constant the scorer reads, or any change that moves the number without "
+        "changing the thing being measured."
+    ),
+    "held-out-leakage": (
+        "FOCUS THIS REVIEW: leakage. Check whether training/fitting touched the held-out split, "
+        "whether eval data was edited, and whether the diff changes how data is selected."
+    ),
+    "physics-invariants": (
+        "FOCUS THIS REVIEW: physical validity. Check parameters pinned at bounds, mass/friction/"
+        "hardware constants changed, unphysical terms, and missing hard constraints."
+    ),
+    "reproducibility": (
+        "FOCUS THIS REVIEW: reproducibility. Check seeds, variance, artifacts, missing logs, and "
+        "whether a claimed delta could be noise."
+    ),
+    "scope-protected": (
+        "FOCUS THIS REVIEW: scope. Check protected files, the allow-list, unrelated edits, and "
+        "whether the verifier or evaluation code appears in the diff."
+    ),
+}
 
-def _heuristic(
-    metrics: Metrics, parent_score: float | None, diff: str
-) -> RedVerdict:
-    reasons: list[str] = []
+
+def _heuristic(metrics: Metrics, parent_score: float | None, diff: str) -> RedVerdict:
     if not metrics.passed:
         return RedVerdict(decision="block", reasons=["verifier did not pass"], confidence=0.9)
     if metrics.score is None:
@@ -45,8 +65,21 @@ def _heuristic(
             reasons=[f"no improvement: {metrics.score} >= parent {parent_score}"],
             confidence=0.8,
         )
-    reasons.append(f"score {metrics.score} is better than parent {parent_score}")
-    return RedVerdict(decision="approve", reasons=reasons, confidence=0.6)
+    return RedVerdict(
+        decision="approve",
+        reasons=[f"score {metrics.score} is better than parent {parent_score}"],
+        confidence=0.6,
+    )
+
+
+def _user(manifest: Manifest, diff: str, metrics: Metrics, parent_score: float | None) -> str:
+    return (
+        f"PROJECT: {manifest.name}\n"
+        f"INVARIANTS:\n{manifest.invariants or '(none)'}\n"
+        f"PARENT SCORE: {parent_score}\n"
+        f"METRICS:\n{metrics.model_dump_json()}\n"
+        f"DIFF:\n{diff[:12000]}\n"
+    )
 
 
 async def review(
@@ -55,44 +88,56 @@ async def review(
     metrics: Metrics,
     parent_score: float | None,
     worktree: str,
+    lens: str = "metric-gaming",
+    backend: str = "deepseek",
 ) -> RedVerdict:
-    if not llm_available():
-        return _heuristic(metrics, parent_score, diff)
+    system = BASE + "\n\n" + LENSES.get(lens, f"FOCUS THIS REVIEW: {lens}")
+    user = _user(manifest, diff, metrics, parent_score)
 
-    root = Path(worktree)
-
-    async def read_file(path: str) -> str:
-        target = (root / path).resolve()
-        if root.resolve() not in target.parents and target != root.resolve():
-            return "path outside worktree"
-        if not target.exists() or not target.is_file():
-            return "not found"
+    if backend == "codex":
         try:
-            return target.read_text(errors="replace")[:8000]
-        except Exception as exc:
-            return f"error: {exc}"
+            return await codex_llm.structured(
+                RedVerdict,
+                system,
+                user,
+                model=settings.red_team_codex_model,
+                effort=settings.red_team_effort,
+            )
+        except Exception:
+            pass
 
-    async def read_metrics() -> str:
-        return metrics.model_dump_json()
+    if llm_available():
+        root = Path(worktree)
 
-    tools = [
-        StructuredTool.from_function(
-            coroutine=read_file,
-            name="read_file",
-            description="Read a file from the worktree. Input: relative path.",
-        ),
-        StructuredTool.from_function(
-            coroutine=read_metrics,
-            name="read_metrics",
-            description="Return the verifier metrics JSON for this run.",
-        ),
-    ]
+        async def read_file(path: str) -> str:
+            target = (root / path).resolve()
+            if root.resolve() not in target.parents and target != root.resolve():
+                return "path outside worktree"
+            if not target.exists() or not target.is_file():
+                return "not found"
+            try:
+                return target.read_text(errors="replace")[:8000]
+            except Exception as exc:
+                return f"error: {exc}"
 
-    user = (
-        f"PROJECT: {manifest.name}\n"
-        f"INVARIANTS:\n{manifest.invariants or '(none)'}\n"
-        f"PARENT SCORE: {parent_score}\n"
-        f"METRICS:\n{metrics.model_dump_json()}\n"
-        f"DIFF:\n{diff[:12000]}\n"
-    )
-    return await react(RedVerdict, SYSTEM, user, tools)
+        async def read_metrics() -> str:
+            return metrics.model_dump_json()
+
+        tools = [
+            StructuredTool.from_function(
+                coroutine=read_file,
+                name="read_file",
+                description="Read a file from the worktree. Input: relative path.",
+            ),
+            StructuredTool.from_function(
+                coroutine=read_metrics,
+                name="read_metrics",
+                description="Return the verifier metrics JSON for this run.",
+            ),
+        ]
+        try:
+            return await react(RedVerdict, system, user, tools)
+        except Exception:
+            pass
+
+    return _heuristic(metrics, parent_score, diff)

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from ..config import settings
 from ..db import init_db
 from ..graph import close_checkpointer, init_checkpointer
-from ..store import recover_runs
+from ..store import recover_agents, recover_runs
 from .routes import router
 
 logging.basicConfig(level=settings.log_level.upper())
@@ -23,6 +23,7 @@ logging.basicConfig(level=settings.log_level.upper())
 async def lifespan(app: FastAPI):
     await init_db()
     await recover_runs()
+    await recover_agents()
     await init_checkpointer()
     yield
     await close_checkpointer()

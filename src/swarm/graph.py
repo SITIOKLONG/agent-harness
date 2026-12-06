@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import AsyncExitStack
@@ -7,10 +8,11 @@ from contextlib import AsyncExitStack
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from .agents import pool
 from .config import settings
 from .events import bus
 from .profiles import load_manifest
-from .roles import publisher, red_team, strategist
+from .roles import publisher, red_team, strategist, writer
 from .schemas import Manifest, Metrics, RedVerdict, TaskSpec
 from .state import SwarmState
 from .store import (
@@ -27,6 +29,15 @@ log = logging.getLogger(__name__)
 
 _saver = None
 _exit = AsyncExitStack()
+
+# Five adversarial lenses; the first N are used for N red-team slots.
+RED_LENSES = [
+    "metric-gaming",
+    "held-out-leakage",
+    "physics-invariants",
+    "reproducibility",
+    "scope-protected",
+]
 
 
 async def init_checkpointer():
@@ -94,108 +105,195 @@ def build_graph(manifest: Manifest, run_id: str):
         )
 
     async def strategize(state: SwarmState):
+        slot = await pool.acquire("strategist", run_id, "strategize")
         nid = await begin("strategize", "strategist")
-        history = await recent_runs(manifest.name)
-        spec = await strategist.strategize(
-            state.get("goal", ""), history, state.get("steering", ""), manifest
-        )
-        await end(nid, "strategize", "strategist", "done", detail=spec.summary)
-        await emit(
-            node="strategize",
-            role="strategist",
-            kind="message",
-            message=spec.summary or spec.goal,
-            data=spec.model_dump(),
-        )
-        return {"task_spec": spec.model_dump(), "attempt": 0}
+        try:
+            history = await recent_runs(manifest.name)
+            spec = await strategist.strategize(
+                state.get("goal", ""), history, state.get("steering", ""), manifest
+            )
+            await end(nid, "strategize", "strategist", "done", detail=spec.summary)
+            await emit(
+                node="strategize",
+                role="strategist",
+                kind="message",
+                message=spec.summary or spec.goal,
+                data={**spec.model_dump(), "slot": slot.name},
+            )
+            return {"task_spec": spec.model_dump(), "attempt": 0}
+        finally:
+            await pool.release(slot, "done")
 
     async def build(state: SwarmState):
         attempt = state.get("attempt", 0)
-        wt_path = state.get("worktree")
-        if not wt_path:
-            wt = await worktree.create(manifest, run_id)
-            wt_path = wt.path
-        else:
-            wt = worktree.Worktree(
-                path=wt_path, repo=manifest.repo or "", mode=manifest.worktree
-            )
-
-        name = f"build#{attempt}"
-        nid = await begin(name, "builder", wt_path)
-        before = guard.snapshot(wt_path)
         spec = TaskSpec(**(state.get("task_spec") or {}))
-        try:
-            result = await coding.build(
-                manifest, wt, spec, state.get("error"), run_id, attempt
-            )
-            after = guard.snapshot(wt_path)
-            guard.check(
-                before,
-                after,
-                allow=manifest.allow,
-                deny=manifest.deny,
-                protected=manifest.protected,
-            )
-        except guard.GuardError as exc:
-            await end(nid, name, "builder", "blocked", detail=str(exc))
-            await emit(node=name, role="builder", kind="error", message=f"guard: {exc}")
-            return {"status": "blocked", "error": str(exc), "worktree": wt_path}
+        n = max(1, settings.builder_slots)
 
-        diff = await worktree.diff(wt)
-        changed = await worktree.changed_files(wt)
-        await end(nid, name, "builder", "done", diff=diff, detail=result.summary)
-        await emit(
-            node=name,
-            role="builder",
-            kind="diff",
-            message=f"{len(changed)} file(s) changed",
-            data={"files": changed, "summary": result.summary[:1000]},
-        )
+        async def one(i: int):
+            name = f"build#{attempt}.{i}"
+            slot = await pool.acquire("builder", run_id, name)
+            nid = ""
+            outcome = "failed"
+            try:
+                wt = await worktree.create(manifest, run_id, suffix=f"-{i}")
+                nid = await begin(name, "builder", wt.path)
+                before = guard.snapshot(wt.path)
+                result = await coding.build(
+                    manifest, wt, spec, state.get("error"), run_id, attempt, variant=i
+                )
+                after = guard.snapshot(wt.path)
+                guard.check(
+                    before,
+                    after,
+                    allow=manifest.allow,
+                    deny=manifest.deny,
+                    protected=manifest.protected,
+                )
+                diff = await worktree.diff(wt)
+                changed = await worktree.changed_files(wt)
+                await end(nid, name, "builder", "done", diff=diff, detail=result.summary)
+                await emit(
+                    node=name,
+                    role="builder",
+                    kind="diff",
+                    message=f"candidate {i}: {len(changed)} file(s)",
+                    data={"candidate": i, "files": changed, "slot": slot.name},
+                )
+                outcome = "done"
+                return {
+                    "index": i,
+                    "worktree": wt.path,
+                    "diff": diff,
+                    "changed": changed,
+                    "slot": slot.name,
+                    "node_id": nid,
+                    "summary": result.summary,
+                }
+            except guard.GuardError as exc:
+                if not nid:
+                    nid = await begin(name, "builder")
+                await end(nid, name, "builder", "blocked", detail=str(exc))
+                await emit(
+                    node=name,
+                    role="builder",
+                    kind="error",
+                    message=f"candidate {i} guard: {exc}",
+                    data={"candidate": i, "slot": slot.name},
+                )
+                outcome = "blocked"
+                return {
+                    "index": i,
+                    "worktree": "",
+                    "error": str(exc),
+                    "blocked": True,
+                    "slot": slot.name,
+                    "node_id": nid,
+                }
+            except Exception as exc:
+                if not nid:
+                    nid = await begin(name, "builder")
+                await end(nid, name, "builder", "failed", detail=str(exc))
+                await emit(
+                    node=name,
+                    role="builder",
+                    kind="error",
+                    message=f"candidate {i} failed: {exc}",
+                    data={"candidate": i, "slot": slot.name},
+                )
+                return {
+                    "index": i,
+                    "worktree": "",
+                    "error": str(exc),
+                    "slot": slot.name,
+                    "node_id": nid,
+                }
+            finally:
+                await pool.release(slot, outcome)
+
+        candidates = await asyncio.gather(*(one(i) for i in range(n)))
+        ok = [c for c in candidates if not c.get("error")]
         return {
-            "worktree": wt_path,
-            "diff": diff,
-            "changed": changed,
-            "status": "built",
-            "error": None,
+            "candidates": list(candidates),
+            "status": "built" if ok else "blocked",
+            "error": None if ok else "all builder candidates failed",
         }
 
     def route_build(state: SwarmState) -> str:
         return "end" if state.get("status") == "blocked" else "verify"
 
-    async def _verify(state: SwarmState, tier: str) -> Metrics:
-        name = f"verify:{tier}"
-        nid = await begin(name, "verifier")
-        m = await verify.run(
-            manifest, tier, run_id, state.get("worktree", ""), state.get("attempt", 0)
-        )
-        await end(
-            nid,
-            name,
-            "verifier",
-            "done" if m.passed else "failed",
-            metrics=m.model_dump(),
-            score=m.score,
-            detail=m.error or "",
-        )
-        await emit(
-            node=name,
-            role="verifier",
-            kind="metric",
-            message=f"{tier}: {'pass' if m.passed else 'fail'} score={m.score}",
-            data=m.model_dump(),
-        )
-        return m
-
     async def verify_smoke(state: SwarmState):
-        m = await _verify(state, "smoke")
+        attempt = state.get("attempt", 0)
+        candidates = state.get("candidates", [])
+
+        async def one(c: dict):
+            if c.get("error"):
+                return {**c, "passed": False, "score": None, "metrics": {}}
+            name = f"verify:smoke#{attempt}.{c['index']}"
+            nid = await begin(name, "verifier", c.get("worktree"))
+            m = await verify.run(
+                manifest, "smoke", run_id, c["worktree"], attempt
+            )
+            await end(
+                nid,
+                name,
+                "verifier",
+                "done" if m.passed else "failed",
+                metrics=m.model_dump(),
+                score=m.score,
+                detail=m.error or "",
+            )
+            await emit(
+                node=name,
+                role="verifier",
+                kind="metric",
+                message=f"candidate {c['index']}: {'pass' if m.passed else 'fail'} score={m.score}",
+                data={"candidate": c["index"], **m.model_dump()},
+            )
+            return {**c, "metrics": m.model_dump(), "score": m.score, "passed": m.passed}
+
+        results = await asyncio.gather(*(one(c) for c in candidates)) if candidates else []
+        passed = [c for c in results if c.get("passed") and c.get("score") is not None]
+        winner: dict = {}
+        if passed:
+            if manifest.score == "max":
+                winner = max(passed, key=lambda c: c["score"])
+            else:
+                winner = min(passed, key=lambda c: c["score"])
+
+        for c in results:
+            keep = bool(winner) and c.get("index") == winner.get("index")
+            if c.get("worktree") and not keep:
+                try:
+                    await worktree.remove(
+                        worktree.Worktree(
+                            path=c["worktree"],
+                            repo=manifest.repo or "",
+                            mode=manifest.worktree,
+                        )
+                    )
+                except Exception:
+                    pass
+
+        await emit(
+            node="verify:smoke",
+            role="orchestrator",
+            kind="status",
+            message=(
+                f"winner: candidate {winner.get('index')} score={winner.get('score')}"
+                if winner
+                else "no candidate passed smoke"
+            ),
+            data={"winner": winner.get("index"), "candidates": len(results)},
+        )
         return {
-            "m_smoke": m.model_dump(),
-            "status": "smoke_ok" if m.passed else "smoke_fail",
-            "error": m.error,
+            "candidates": results,
+            "winner": winner,
+            "m_smoke": winner.get("metrics", {}),
+            "status": "smoke_ok" if winner else "smoke_fail",
         }
 
     def route_smoke(state: SwarmState) -> str:
-        if _metric(state, "m_smoke").passed:
+        if state.get("winner"):
             return "medium"
         if state.get("attempt", 0) < settings.max_attempts:
             return "retry"
@@ -210,76 +308,268 @@ def build_graph(manifest: Manifest, run_id: str):
             message=f"retry {attempt}/{settings.max_attempts}",
             data={"error": (state.get("error") or "")[:1000]},
         )
-        return {"attempt": attempt}
+        return {"attempt": attempt, "winner": {}, "candidates": []}
 
     async def verify_medium(state: SwarmState):
-        m = await _verify(state, "medium")
+        w = state.get("winner") or {}
+        if not w:
+            return {"status": "medium_fail", "m_medium": {}}
+        nid = await begin("verify:medium", "verifier", w.get("worktree"))
+        m = await verify.run(manifest, "medium", run_id, w["worktree"], state.get("attempt", 0))
+        await end(
+            nid,
+            "verify:medium",
+            "verifier",
+            "done" if m.passed else "failed",
+            metrics=m.model_dump(),
+            score=m.score,
+            detail=m.error or "",
+        )
+        await emit(
+            node="verify:medium",
+            role="verifier",
+            kind="metric",
+            message=f"medium: {'pass' if m.passed else 'fail'} score={m.score}",
+            data=m.model_dump(),
+        )
         return {"m_medium": m.model_dump(), "status": "medium_ok" if m.passed else "medium_fail"}
 
     def route_medium(state: SwarmState) -> str:
         return "red" if _metric(state, "m_medium").passed else "giveup"
 
     async def red_team_node(state: SwarmState):
-        if not manifest.role_enabled("red_team"):
+        w = state.get("winner") or {}
+        if not manifest.role_enabled("red_team") or not w:
             verdict = RedVerdict(
                 decision="approve", reasons=["red team disabled"], confidence=1.0
             )
-        else:
-            nid = await begin("red_team", "red_team")
-            m = _metric(state, "m_medium")
-            verdict = await red_team.review(
-                manifest,
-                state.get("diff", ""),
-                m,
-                parent_score=None,
-                worktree=state.get("worktree", ""),
+            await emit(
+                node="red_team",
+                role="red_team",
+                kind="verdict",
+                message="red team: approve (disabled)",
+                data=verdict.model_dump(),
             )
-            await add_verdict(
-                run_id, verdict.decision, verdict.reasons, verdict.risks, verdict.confidence
-            )
-            await end(
-                nid, "red_team", "red_team", verdict.decision, detail="; ".join(verdict.reasons)
-            )
+            return {
+                "red": verdict.model_dump(),
+                "red_verdicts": [],
+                "status": "red_approve",
+            }
 
+        m = _metric(state, "m_medium")
+        lenses = RED_LENSES[: max(1, settings.red_team_slots)]
+        backends = [
+            b.strip() for b in settings.red_team_backends.split(",") if b.strip()
+        ] or ["deepseek"]
+
+        async def one(j: int, lens: str):
+            backend = backends[j % len(backends)]
+            label = f"{lens}/{backend}"
+            name = f"red_team#{j}"
+            slot = await pool.acquire("red_team", run_id, name)
+            nid = await begin(name, "red_team")
+            outcome = "failed"
+            try:
+                verdict = await red_team.review(
+                    manifest,
+                    w.get("diff", ""),
+                    m,
+                    parent_score=None,
+                    worktree=w.get("worktree", ""),
+                    lens=lens,
+                    backend=backend,
+                )
+                await add_verdict(
+                    run_id,
+                    verdict.decision,
+                    verdict.reasons,
+                    verdict.risks,
+                    verdict.confidence,
+                    lens=label,
+                )
+                await end(
+                    nid,
+                    name,
+                    "red_team",
+                    verdict.decision,
+                    detail="; ".join(verdict.reasons)[:4000],
+                )
+                await emit(
+                    node=name,
+                    role="red_team",
+                    kind="verdict",
+                    message=f"{label}: {verdict.decision}",
+                    data={**verdict.model_dump(), "lens": label, "slot": slot.name},
+                )
+                outcome = "done"
+                return {
+                    **verdict.model_dump(),
+                    "lens": label,
+                    "backend": backend,
+                    "slot": slot.name,
+                }
+            except Exception as exc:
+                await end(nid, name, "red_team", "failed", detail=str(exc)[:4000])
+                await emit(
+                    node=name,
+                    role="red_team",
+                    kind="error",
+                    message=f"{label}: reviewer failed: {exc}",
+                    data={"lens": label, "slot": slot.name},
+                )
+                return {
+                    "decision": "block",
+                    "reasons": [f"{label}: reviewer failed: {exc}"],
+                    "risks": [],
+                    "confidence": 0.5,
+                    "lens": label,
+                    "backend": backend,
+                    "slot": slot.name,
+                }
+            finally:
+                await pool.release(slot, outcome)
+
+        verdicts = await asyncio.gather(*(one(j, lens) for j, lens in enumerate(lenses)))
+        blocks = sum(1 for v in verdicts if v.get("decision") == "block")
+        if settings.red_team_policy == "any":
+            blocked = blocks > 0
+        else:
+            blocked = blocks >= (len(verdicts) // 2 + 1)
+
+        decision = "block" if blocked else "approve"
+        reasons: list[str] = []
+        risks: list[str] = []
+        for v in verdicts:
+            reasons.append(f"[{v['lens']}] " + "; ".join(v.get("reasons", [])[:2]))
+            risks.extend(v.get("risks", []))
+        confidence = sum(v.get("confidence", 0.5) for v in verdicts) / max(1, len(verdicts))
+        aggregate = RedVerdict(
+            decision=decision,
+            reasons=reasons[:10],
+            risks=risks[:10],
+            confidence=confidence,
+        )
+        await add_verdict(
+            run_id,
+            aggregate.decision,
+            aggregate.reasons,
+            aggregate.risks,
+            aggregate.confidence,
+            lens="aggregate",
+        )
         await emit(
             node="red_team",
             role="red_team",
             kind="verdict",
-            message=f"red team: {verdict.decision}",
-            data=verdict.model_dump(),
+            message=f"aggregate: {decision} ({blocks}/{len(verdicts)} block)",
+            data={**aggregate.model_dump(), "lens": "aggregate", "blocks": blocks},
         )
-        return {"red": verdict.model_dump(), "status": f"red_{verdict.decision}"}
+        return {
+            "red": aggregate.model_dump(),
+            "red_verdicts": verdicts,
+            "status": f"red_{decision}",
+        }
 
     def route_red(state: SwarmState) -> str:
         return "full" if (state.get("red") or {}).get("decision") == "approve" else "giveup"
 
     async def verify_full(state: SwarmState):
-        m = await _verify(state, "full")
+        w = state.get("winner") or {}
+        if not w:
+            return {"status": "full_fail", "m_full": {}}
+        nid = await begin("verify:full", "verifier", w.get("worktree"))
+        m = await verify.run(manifest, "full", run_id, w["worktree"], state.get("attempt", 0))
+        await end(
+            nid,
+            "verify:full",
+            "verifier",
+            "done" if m.passed else "failed",
+            metrics=m.model_dump(),
+            score=m.score,
+            detail=m.error or "",
+        )
+        await emit(
+            node="verify:full",
+            role="verifier",
+            kind="metric",
+            message=f"full: {'pass' if m.passed else 'fail'} score={m.score}",
+            data=m.model_dump(),
+        )
         return {"m_full": m.model_dump(), "status": "full_ok" if m.passed else "full_fail"}
 
     def route_full(state: SwarmState) -> str:
         return "publish" if _metric(state, "m_full").passed else "giveup"
 
+    def route_publish(state: SwarmState) -> str:
+        return "writer" if state.get("status") == "merged" else "end"
+
     async def publish_node(state: SwarmState):
+        w = state.get("winner") or {}
         if not settings.auto_approve:
             decision = interrupt(
                 {
                     "kind": "approval",
                     "run_id": run_id,
                     "score": (state.get("m_full") or {}).get("score"),
-                    "diff": state.get("diff", "")[:8000],
+                    "diff": w.get("diff", "")[:8000],
                 }
             )
             if not (decision or {}).get("approved"):
-                await emit(node="publish", role="publisher", kind="status", message="approval denied")
+                await emit(
+                    node="publish", role="publisher", kind="status", message="approval denied"
+                )
                 return {"status": "rejected"}
 
-        nid = await begin("publish", "publisher")
-        record = await publisher.publish(run_id, dict(state), manifest)
-        await end(nid, "publish", "publisher", "done", detail=json.dumps(record)[:5000])
+        nid = await begin("publish", "publisher", w.get("worktree"))
+        merged = {
+            **state,
+            "worktree": w.get("worktree"),
+            "diff": w.get("diff", ""),
+            "changed": w.get("changed", []),
+        }
+        record = await publisher.publish(run_id, merged, manifest)
+        await end(nid, "publish", "publisher", "done", detail=str(record)[:5000])
         return {"status": "merged"}
 
+    async def write_report_node(state: SwarmState):
+        if not settings.report_enabled or not manifest.role_enabled("writer"):
+            return {"report": {"skipped": True}}
+        slot = await pool.acquire("writer", run_id, "writer")
+        nid = await begin("writer", "writer")
+        outcome = "failed"
+        try:
+            info = await writer.write_report(run_id, dict(state), manifest)
+            await end(nid, "writer", "writer", "done", detail=json.dumps(info)[:2000])
+            await emit(
+                node="writer",
+                role="writer",
+                kind="message",
+                message=f"report: {info.get('pdf') or info.get('tex')}",
+                data=info,
+            )
+            outcome = "done"
+            return {"report": info}
+        except Exception as exc:
+            await end(nid, "writer", "writer", "failed", detail=str(exc)[:2000])
+            await emit(node="writer", role="writer", kind="error", message=str(exc)[:1000])
+            return {"report": {"error": str(exc)}}
+        finally:
+            await pool.release(slot, outcome)
+
     async def prune(state: SwarmState):
+        paths = {c.get("worktree") for c in state.get("candidates", []) if c.get("worktree")}
+        w = state.get("winner") or {}
+        if w.get("worktree"):
+            paths.add(w["worktree"])
+        for path in paths:
+            try:
+                await worktree.remove(
+                    worktree.Worktree(
+                        path=path, repo=manifest.repo or "", mode=manifest.worktree
+                    )
+                )
+            except Exception:
+                pass
         await emit(
             node="prune",
             role="orchestrator",
@@ -296,13 +586,16 @@ def build_graph(manifest: Manifest, run_id: str):
     g.add_node("red_team", red_team_node)
     g.add_node("verify_full", verify_full)
     g.add_node("publish", publish_node)
+    g.add_node("writer", write_report_node)
     g.add_node("prune", prune)
 
     g.add_edge(START, "strategize")
     g.add_edge("strategize", "build")
     g.add_conditional_edges("build", route_build, {"verify": "verify_smoke", "end": END})
     g.add_conditional_edges(
-        "verify_smoke", route_smoke, {"medium": "verify_medium", "retry": "debug", "giveup": "prune"}
+        "verify_smoke",
+        route_smoke,
+        {"medium": "verify_medium", "retry": "debug", "giveup": "prune"},
     )
     g.add_edge("debug", "build")
     g.add_conditional_edges(
@@ -314,7 +607,8 @@ def build_graph(manifest: Manifest, run_id: str):
     g.add_conditional_edges(
         "verify_full", route_full, {"publish": "publish", "giveup": "prune"}
     )
-    g.add_edge("publish", END)
+    g.add_conditional_edges("publish", route_publish, {"writer": "writer", "end": END})
+    g.add_edge("writer", END)
     g.add_edge("prune", END)
 
     return g.compile(checkpointer=saver)

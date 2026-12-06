@@ -56,9 +56,44 @@ export type Metrics = {
 
 export type Verdict = {
   decision: string;
+  lens?: string;
   reasons: string[];
   risks: string[];
   confidence: number;
+};
+
+export type AgentSlot = {
+  role: string;
+  name: string;
+  status: string;
+  run_id: string | null;
+  node: string;
+  since: string | null;
+};
+
+export type AgentsData = {
+  slots: AgentSlot[];
+  capacities: Record<string, number>;
+  recent: {
+    id: string;
+    run_id: string;
+    role: string;
+    name: string;
+    status: string;
+    node: string;
+    model: string;
+    started_at: string;
+    ended_at: string | null;
+  }[];
+};
+
+export type ReportInfo = {
+  tex?: string;
+  pdf?: string | null;
+  engine?: string | null;
+  ok?: boolean;
+  error?: string | null;
+  skipped?: boolean;
 };
 
 export type Ev = {
@@ -76,4 +111,6 @@ export type RunDetail = {
   run: Run;
   nodes: NodeRun[];
   verdict: Verdict | null;
+  verdicts?: Verdict[];
+  report?: ReportInfo;
 };

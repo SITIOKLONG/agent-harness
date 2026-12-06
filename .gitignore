@@ -10,8 +10,10 @@ __pycache__/
 swarm.db
 swarm.db-*
 *swarm.db
+debug.db
 runs/
 runs_test/
+runs_debug/
 checkpoints.db
 *.log
 

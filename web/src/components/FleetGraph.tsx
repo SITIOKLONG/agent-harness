@@ -15,14 +15,31 @@ function DeskNode(props: NodeProps) {
 
 const nodeTypes = { desk: DeskNode };
 
-export function FleetGraph({ running, merged, blocked }: { running: number; merged: number; blocked: number }) {
+export function FleetGraph({
+  running,
+  merged,
+  blocked,
+  buildersWorking,
+  builderSlots,
+  redWorking,
+  redSlots,
+}: {
+  running: number;
+  merged: number;
+  blocked: number;
+  buildersWorking: number;
+  builderSlots: number;
+  redWorking: number;
+  redSlots: number;
+}) {
   const nodes: Node<DeskData>[] = [
     { id: "verifier", type: "desk", position: { x: 280, y: 190 }, data: { title: "VERIFIER", sub: `${merged} accepted`, kind: "verifier" } },
-    { id: "strategy", type: "desk", position: { x: 10, y: 30 }, data: { title: "Strategy", sub: "1 orchestrator" } },
-    { id: "builders", type: "desk", position: { x: 10, y: 330 }, data: { title: "Builders", sub: `${running} running` } },
-    { id: "red", type: "desk", position: { x: 500, y: 30 }, data: { title: "Red team", sub: `${blocked} blocked` } },
+    { id: "strategy", type: "desk", position: { x: 10, y: 30 }, data: { title: "Strategy", sub: "1 strategist" } },
+    { id: "builders", type: "desk", position: { x: 10, y: 330 }, data: { title: "Builders", sub: `${buildersWorking}/${builderSlots} working` } },
+    { id: "red", type: "desk", position: { x: 500, y: 30 }, data: { title: "Red team", sub: `${redWorking}/${redSlots} working` } },
     { id: "publisher", type: "desk", position: { x: 500, y: 330 }, data: { title: "Publisher", sub: "checker · hub" } },
-    { id: "prune", type: "desk", position: { x: 280, y: 420 }, data: { title: "Prune", sub: "dead ends" } },
+    { id: "writer", type: "desk", position: { x: 150, y: 480 }, data: { title: "Writer", sub: "LaTeX · PDF" } },
+    { id: "prune", type: "desk", position: { x: 400, y: 480 }, data: { title: "Prune", sub: "dead ends" } },
   ];
 
   const edge = (id: string, source: string, target: string, color: string): Edge => ({
@@ -38,7 +55,8 @@ export function FleetGraph({ running, merged, blocked }: { running: number; merg
     edge("e2", "builders", "verifier", "#39424f"),
     edge("e3", "verifier", "red", "#7ee787"),
     edge("e4", "verifier", "publisher", "#7ee787"),
-    edge("e5", "verifier", "prune", "#f2cc60"),
+    edge("e5", "publisher", "writer", "#79c0ff"),
+    edge("e6", "verifier", "prune", "#f2cc60"),
   ];
 
   return (

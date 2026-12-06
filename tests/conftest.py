@@ -6,5 +6,8 @@ os.environ.setdefault("RUNS_DIR", "./runs_test")
 os.environ.setdefault("AUTO_APPROVE", "true")
 os.environ.setdefault("BUILDER_BACKEND", "mock")
 os.environ.setdefault("CHECKPOINTER", "memory")
+os.environ.setdefault("STRATEGIST_BACKEND", "deepseek")
+os.environ.setdefault("RED_TEAM_BACKENDS", "deepseek")
+os.environ.setdefault("REPORT_ENABLED", "false")
 
 Path("test_swarm.db").unlink(missing_ok=True)
