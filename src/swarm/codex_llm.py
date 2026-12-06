@@ -82,6 +82,39 @@ async def _run(
         return text
 
 
+def _strict(node):
+    """OpenAI strict structured outputs need additionalProperties:false and all
+    properties required on every object."""
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            node["additionalProperties"] = False
+            props = node.get("properties")
+            if isinstance(props, dict):
+                node["required"] = list(props.keys())
+        for value in node.values():
+            _strict(value)
+    elif isinstance(node, list):
+        for value in node:
+            _strict(value)
+    return node
+
+
+def _parse(schema: type[BaseModel], text: str):
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text.removeprefix("json")
+    try:
+        return schema.model_validate_json(text)
+    except Exception:
+        import re
+
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if match:
+            return schema.model_validate_json(match.group(0))
+        raise
+
+
 async def structured(
     schema: type[BaseModel],
     system: str,
@@ -91,10 +124,11 @@ async def structured(
     effort: str | None = None,
     timeout: int = 240,
 ):
+    json_schema = _strict(schema.model_json_schema())
     with tempfile.NamedTemporaryFile(
         "w", suffix=".json", prefix="codex-schema-", delete=False
     ) as fh:
-        json.dump(schema.model_json_schema(), fh)
+        json.dump(json_schema, fh)
         schema_path = fh.name
     try:
         prompt = (
@@ -102,18 +136,25 @@ async def structured(
             "Return ONLY a JSON object that validates against the provided schema. "
             "No prose, no markdown fences."
         )
-        text = await _run(
-            prompt,
-            model or settings.strategist_model,
-            effort or settings.strategist_effort,
-            schema_path,
-            timeout,
-        )
-        text = text.strip()
-        if text.startswith("```"):
-            text = text.strip("`")
-            text = text.removeprefix("json")
-        return schema.model_validate_json(text)
+        try:
+            text = await _run(
+                prompt,
+                model or settings.strategist_model,
+                effort or settings.strategist_effort,
+                schema_path,
+                timeout,
+            )
+        except Exception:
+            # Older servers (or strict-schema quirks) may reject the schema;
+            # retry without it and parse the JSON locally.
+            text = await _run(
+                prompt + "\n\nJSON SCHEMA:\n" + json.dumps(json_schema),
+                model or settings.strategist_model,
+                effort or settings.strategist_effort,
+                None,
+                timeout,
+            )
+        return _parse(schema, text)
     finally:
         Path(schema_path).unlink(missing_ok=True)
 

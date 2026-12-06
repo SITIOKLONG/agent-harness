@@ -38,18 +38,24 @@ def _strip_fences(text: str) -> str:
 
 
 def _ensure_document(tex: str) -> str:
-    if "\\documentclass" in tex:
-        return tex
-    return (
-        "\\documentclass[11pt]{article}\n"
-        "\\usepackage[margin=1in]{geometry}\n"
-        "\\usepackage{booktabs}\n"
-        "\\usepackage{hyperref}\n"
-        "\\usepackage{ctex}\n"
-        "\\begin{document}\n"
-        f"{tex}\n"
-        "\\end{document}\n"
-    )
+    if "\\documentclass" not in tex:
+        return (
+            "\\documentclass[11pt]{article}\n"
+            "\\usepackage[margin=1in]{geometry}\n"
+            "\\usepackage{booktabs}\n"
+            "\\usepackage{hyperref}\n"
+            "\\usepackage{ctex}\n"
+            "\\begin{document}\n"
+            f"{tex}\n"
+            "\\end{document}\n"
+        )
+    # Safety net for Chinese reports: xelatex needs ctex even if the model
+    # forgot it.
+    if any("\u4e00" <= ch <= "\u9fff" for ch in tex) and "ctex" not in tex:
+        tex = tex.replace(
+            "\\begin{document}", "\\usepackage{ctex}\n\\begin{document}", 1
+        )
+    return tex
 
 
 async def _compile(out_dir: Path) -> dict:
