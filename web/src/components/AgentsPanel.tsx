@@ -34,8 +34,8 @@ export function AgentsPanel({
       )}
       {!shared && (
         <p className="muted small shared-note">
-          Showing only agents assigned to this project. Model and worker capacity is shared
-          across projects.
+            Logical role seats belong to this project. This roster shows their current assignments,
+            drawn from shared model and worker capacity on this installation.
         </p>
       )}
       <div className="agents">

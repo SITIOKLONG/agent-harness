@@ -90,3 +90,88 @@ Run `python -m pytest -p no:cacheprovider -q src/swarm/test_project_install.py`
 with the development dependencies installed and loopback sockets permitted.
 The test creates disposable Git repos, uses temporary database and run paths,
 starts two services, and stops them without touching real projects.
+
+## Fleet homepage
+
+Set `FLEET_REGISTRY` to the absolute registry path on the server that hosts
+the Fleet homepage, and restart that server. Configure the named token
+variables in its process environment as for `swarm fleet`. For a nested
+installation, put the registry path in that installation's private `.env`
+since its application settings are isolated from the launcher environment.
+Use the usual dashboard login. Only the server reads the registry and sends
+Fleet bearer tokens. The browser reads a same-origin, read-only summary and
+links out to each installation's dashboard and run pages.
+
+The canvas refreshes every five seconds. It shows up to three distinct current
+routes per installation and counts from each bounded snapshot, not lifetime
+totals. Clicking an arrow reveals the recorded messages for that route.
+History adds routes from inactive runs within the retained snapshot and starts
+off on every fresh visit. Older installations still report connectivity and
+retained handoffs, but need the updated snapshot API to report work orders and
+live owners.
+
+### Reproduce the browser check
+
+1. Start two disposable installations, following **Bootstrap and start** above
+   with distinct loopback ports and independent temporary database and run
+   directories outside the candidate worktree. Use this revision for both
+   services. Build and serve the dashboard on a third, local monitor (or
+   configure the registry on the first installation). Add both entries to the
+   registry. Leave one project idle. In the other, use an active run with real
+   handoffs or seed deterministic records as shown below.
+2. Open the monitor's homepage. In the browser console check that
+   `document.querySelectorAll('[aria-label="Fleet topology canvas"]').length`
+   is `1` and that
+   `[...document.querySelectorAll('[data-instance]')].map(x => x.dataset.instance)`
+   gives the two registry IDs. The busy installation shows the work order
+   and a Builders → Red team arrow, while the idle one has the same desk
+   layout and no current arrows. In the Network panel verify that
+   `/api/fleet/registry` returns two entries and no registry tokens.
+3. Confirm the latest busy handoff shows a short preview, while
+   `[aria-label="Selected handoff messages"]` is absent. Click the busy arrow
+   and check its count and full text against the matching instance's
+   `handoffs` array in the registry response. The run link must use that
+   installation's origin even if both run IDs are identical. The idle
+   instance's completed handoff should appear only after clicking **History**.
+   Turn History off again and verify that the historical arrow and any open
+   historical detail disappear.
+4. Set the browser viewport to 390 px. Check that the role lanes can be
+   scrolled inside the canvas, that arrows still align with their lanes,
+   and that History and the detail section remain usable.
+5. Stop only the idle service. Within two polls its band should read
+   **Offline · retrying**, with stable desks and no stale arrow, and the busy
+   band should keep updating. Restart the idle service on the same port and
+   confirm it becomes online again without a page reload. Follow an instance
+   link to that dashboard and then open its project page. Its **Swarm
+   topology** remains there, not on the Fleet homepage.
+
+For deterministic records, run the following from inside each **disposable**
+nested checkout with its service already started. Pass `busy` in the first
+checkout and `idle` in the other. These are persisted via the real run and
+handoff APIs in Python. They do not launch agents or modify operational data.
+
+```sh
+.venv/bin/python - busy <<'PY'
+import asyncio
+import sys
+
+from swarm.desk import Desk
+from swarm.messages import handoff
+from swarm.store import create_run, update_run
+
+async def seed(mode):
+    run = await create_run("project", f"{mode} browser smoke", run_id="fleet-browser")
+    if mode == "busy":
+        desk = Desk(run.id)
+        await desk.initialize("smoke-base", {"work": {"id": "work", "summary": "Smoke work order", "depends_on": []}})
+        await desk.claim("work", "demo-builder")
+        await update_run(run.id, status="running")
+        await handoff(run.id, "build#1", "red_team#1", "review", "First busy handoff")
+        await handoff(run.id, "build#1", "red_team#1", "review", "Latest busy handoff " + "detail " * 30)
+    else:
+        await handoff(run.id, "red_team#1", "verify:full", "review", "Idle historical handoff")
+        await update_run(run.id, status="merged")
+
+asyncio.run(seed(sys.argv[1]))
+PY
+```

@@ -108,6 +108,20 @@ export type Ev = {
   data: Record<string, unknown>;
 };
 
+export type FleetInstance = {
+  instance_id: string;
+  dashboard_url: string;
+  status: "offline" | "online";
+  activity?: Ev[];
+  handoffs?: Ev[];
+  active_runs?: Pick<Run, "id" | "goal" | "status">[];
+  work_orders?: { run_id: string; id: string; summary?: string | null; owner: string | null; status: string }[];
+  slots?: AgentSlot[];
+  capacities?: Record<string, number>;
+};
+
+export type FleetSnapshot = { configured: boolean; instances: FleetInstance[] };
+
 export type RunDetail = {
   run: Run;
   nodes: NodeRun[];

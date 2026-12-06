@@ -51,6 +51,10 @@ async def read_fleet(registry: Path) -> list[dict]:
                             and isinstance(data["handoffs"], list)):
                         row.update(status="online", health=data["health"], activity=data["activity"],
                                    handoffs=data["handoffs"])
+                        for key, expected in (("active_runs", list), ("work_orders", list),
+                                              ("slots", list), ("capacities", dict)):
+                            if isinstance(data.get(key), expected):
+                                row[key] = data[key]
             except (TimeoutError, httpx.HTTPError, KeyError, TypeError, ValueError):
                 pass
             return row

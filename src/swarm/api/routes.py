@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -18,9 +18,10 @@ from ..config import settings
 from ..db import Session
 from ..desk import Desk
 from ..events import bus
+from ..fleet import read_fleet
 from ..graph import approve_run, execute_run, resume_desk_run
 from ..library import project_library
-from ..models import EventRow
+from ..models import DeskItem, EventRow, Run
 from ..profiles import ProfileError, list_manifests, load_manifest
 from ..store import (
     create_run,
@@ -137,12 +138,43 @@ async def fleet_snapshot():
         handoffs = [_event(row) for row in await session.scalars(
             latest.where(EventRow.kind == "handoff")
         )]
+        active_statuses = ("running", "queued", "waiting_approval")
+        active = (await session.execute(
+            select(Run.id, Run.goal, Run.status)
+            .where(Run.status.in_(active_statuses))
+            .order_by(Run.created_at.desc(), Run.id)
+        )).mappings().all()
+        orders = (await session.scalars(
+            select(DeskItem).join(Run, Run.id == DeskItem.run_id)
+            .where(Run.status.in_(active_statuses), DeskItem.status.in_(("building", "verifying", "verified")))
+            .order_by(DeskItem.run_id, DeskItem.item_id)
+        )).all()
     return {
         "instance_id": settings.instance_id,
         "health": await health(),
         "activity": activity,
         "handoffs": handoffs,
+        "active_runs": [dict(row) for row in active],
+        "work_orders": [
+            {"run_id": row.run_id, "id": row.item_id, "summary": row.spec.get("summary"),
+             "owner": row.owner, "status": row.status}
+            for row in orders
+        ],
+        "slots": pool.snapshot(),
+        "capacities": pool.capacities(),
     }
+
+
+@router.get("/fleet/registry")
+async def fleet_registry(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if settings.fleet_registry is None:
+        return {"configured": False, "instances": []}
+    try:
+        instances = await read_fleet(settings.fleet_registry)
+    except (OSError, ValueError):
+        raise HTTPException(503, "Fleet registry is unavailable or invalid") from None
+    return {"configured": True, "instances": instances}
 
 
 @router.get("/projects")

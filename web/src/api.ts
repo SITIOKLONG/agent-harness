@@ -1,5 +1,5 @@
 import type { LibraryPage, AgentsData, Manifest, CampaignRoadmap, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
-import type { Ev } from "./types";
+import type { Ev, FleetSnapshot } from "./types";
 import { isHandoff } from "./handoffs.ts";
 
 async function json<T>(res: Response): Promise<T> {
@@ -8,6 +8,8 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export const api = {
+  fleet: ({ signal }: { signal: AbortSignal }) =>
+    fetch("/api/fleet/registry", { signal, cache: "no-store" }).then((r) => json<FleetSnapshot>(r)),
   stats: () => fetch("/api/stats").then((r) => json<Stats>(r)),
   projects: () => fetch("/api/projects").then((r) => json<Manifest[]>(r)),
   runs: (project?: string) =>

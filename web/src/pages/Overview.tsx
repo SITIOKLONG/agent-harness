@@ -1,28 +1,20 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { AgentsPanel } from "../components/AgentsPanel";
 import { CampaignRoadmap } from "../components/CampaignRoadmap";
-import { EventFeed } from "../components/EventFeed";
 import { FleetGraph } from "../components/FleetGraph";
-import { HandoffTopology } from "../components/HandoffTopology";
 import { Pill } from "../components/Pill";
 import { StatCards } from "../components/StatCards";
-import { mergeEvents, useEventStream } from "../hooks";
 
 export default function Overview() {
-  const qc = useQueryClient();
   const stats = useQuery({ queryKey: ["stats"], queryFn: api.stats, refetchInterval: 5000 });
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.runs(), refetchInterval: 5000 });
   const agents = useQuery({ queryKey: ["agents"], queryFn: api.agents, refetchInterval: 3000 });
   const projectNames = (projects.data ?? []).map((project) => project.name);
-  const projectKey = projectNames.join("|");
-  const fleetHandoffs = useQuery({
-    queryKey: ["project-handoffs", "fleet", projectKey],
-    queryFn: () => api.allProjectHandoffs(projectNames),
-    enabled: projectNames.length > 0,
-    refetchInterval: 5000,
+  const fleet = useQuery({
+    queryKey: ["fleet-registry"], queryFn: api.fleet, refetchInterval: 5000,
   });
   const campaign = useQuery({
     queryKey: ["rsi"], queryFn: api.campaign,
@@ -30,23 +22,10 @@ export default function Overview() {
   });
   const slots = agents.data?.slots ?? [];
   const working = (role: string) => slots.filter((s) => s.role === role && s.status === "working").length;
-  const count = (role: string) => slots.filter((s) => s.role === role).length;
   const activeRuns = (project: string) =>
     (runs.data ?? []).filter(
       (run) => run.project === project && ["running", "queued", "waiting_approval"].includes(run.status),
     ).length;
-
-  const { events, connected } = useEventStream(undefined, () => {
-    qc.invalidateQueries({ queryKey: ["stats"] });
-    qc.invalidateQueries({ queryKey: ["runs"] });
-    qc.invalidateQueries({ queryKey: ["project-handoffs"] });
-  });
-  const history = useQuery({
-    queryKey: ["events"],
-    queryFn: () => api.events(undefined, 300),
-    refetchInterval: 15000,
-  });
-  const stream = mergeEvents(history.data ?? [], events);
 
   return (
     <>
@@ -55,72 +34,30 @@ export default function Overview() {
           <div className="eyebrow">live fleet viewer</div>
           <h1>Agent harness</h1>
           <p className="muted hero-sub">
-            Verifier-gated, multi-role agent loop. Every node is a real run; the verifier is the
-            only judge.
+            A read-only view of independent project harnesses and their recorded coordination.
           </p>
-        </div>
-        <div className="hero-right">
-          <span className={connected ? "live on" : "live"}>{connected ? "live" : "offline"}</span>
-          <div className="big">
-            {stats.data?.runs ?? "—"}
-            <small>runs</small>
-          </div>
         </div>
       </section>
 
-      <StatCards stats={stats.data} />
+      <section className="card fleet-topology">
+        <div className="card-title">Fleet topology</div>
+        <FleetGraph instances={fleet.data?.instances ?? []} status={
+          fleet.isError ? "Registry unreachable · reconnecting automatically. Last successful snapshot, if available." :
+          fleet.isPending ? "Reading the Fleet registry…" :
+          !fleet.data.configured ? "Fleet registry is not configured on this server." :
+          !fleet.data.instances.length ? "No installations in the Fleet registry." : undefined
+        } />
+      </section>
 
-      <div className="grid two">
-        <section className="card">
-          <div className="card-title">
-            Fleet topology
-            <span className="muted mono">shared capacity</span>
-          </div>
-          <FleetGraph
-            running={stats.data?.running ?? 0}
-            merged={stats.data?.merged ?? 0}
-            blocked={stats.data?.blocked ?? 0}
-            buildersWorking={working("builder")}
-            builderSlots={count("builder") || 3}
-            redWorking={working("red_team")}
-            redSlots={count("red_team") || 3}
-          />
-          {campaign.data && <CampaignRoadmap key={campaign.data.id} campaign={campaign.data} />}
-          <div className="fleet-handoffs" aria-label="Live handoffs by project">
-            <div className="sub-title">Live project handoffs</div>
-            {fleetHandoffs.isLoading && (
-              <div className="empty" role="status">loading project handoffs…</div>
-            )}
-            {!fleetHandoffs.isLoading && !projectNames.length && (
-              <div className="empty" role="status">No projects registered yet.</div>
-            )}
-            {(fleetHandoffs.data ?? []).map(({ project, events, mismatches }) => (
-              <HandoffTopology
-                key={project}
-                project={project}
-                title={`${project} swarm`}
-                events={events}
-                error={mismatches.length ? `Excluded misattributed handoffs: ${mismatches.map(
-                  ({ eventId, expectedRun, eventRun, lineageProject }) =>
-                    `event ${eventId ?? "unknown"} (run ${eventRun}, requested ${expectedRun} from ${lineageProject})`,
-                ).join(", ")}` : undefined}
-                embedded
-              />
-            ))}
-          </div>
-        </section>
-        <section className="card">
-          <div className="card-title">
-            Message stream
-            <span className={connected ? "live on" : "live"}>{connected ? "streaming" : "offline"}</span>
-          </div>
-          <EventFeed events={[...stream].slice(-120).reverse()} />
-        </section>
-      </div>
+      <div className="sub-title">Local dashboard</div>
+      <StatCards stats={stats.data} />
+      {campaign.data && <section className="card">
+        <CampaignRoadmap key={campaign.data.id} campaign={campaign.data} />
+      </section>}
 
       <section className="card">
         <div className="card-title">
-          Agents
+          Local execution capacity
           <span className="muted mono">
             shared pool · {working("builder") + working("red_team") + working("strategist") + working("writer")} working
           </span>

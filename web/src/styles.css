@@ -369,13 +369,153 @@ button {
 }
 
 /* ── fleet graph ─────────────────────────────────────────── */
+.fleet-topology, .fleet-messages { margin-bottom: 16px; }
+
 .fleet {
-  height: 620px;
+  border: 1px solid var(--line);
   border-radius: 12px;
+  background: #0c1117;
   overflow: hidden;
-  background: radial-gradient(600px 380px at 50% 45%, #101923 0%, #0a0e13 70%);
-  border: 1px solid #151c25;
 }
+.fleet-bar, .fleet-preview-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fleet-bar { padding: 15px 18px; border-bottom: 1px solid var(--line); }
+.fleet-bar strong { display: block; font-size: 15px; }
+.fleet-bar .muted { font-size: 12px; }
+.fleet-history, .fleet-badge {
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: #131b24;
+  color: #dbe7f4;
+  font: inherit;
+  cursor: pointer;
+}
+.fleet-history { padding: 6px 12px; font-size: 12px; }
+.fleet-history[aria-pressed="true"] { border-color: #79c0ff; color: #a5d5ff; }
+.fleet-history:disabled { opacity: .5; cursor: default; }
+.fleet-status { margin: 12px 18px 0; }
+.fleet-scroll { overflow-x: auto; container-type: inline-size; }
+.fleet-grid { min-width: 690px; }
+.fleet-lanes, .fleet-track {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.fleet-lanes, .fleet-tracks { scrollbar-width: thin; scrollbar-gutter: stable; }
+.fleet-lanes { padding: 16px 0 12px; overflow: hidden; }
+.fleet-desk {
+  min-width: 0;
+  margin: 0 6px;
+  padding: 9px 3px;
+  border-radius: 8px;
+  border: 1px solid #314257;
+  background: #151e29;
+  text-align: center;
+  font-size: 13px;
+}
+.fleet-desk span { display: block; color: #a5bdd6; font-size: 11px; margin-top: 3px; }
+.fleet-desk[data-idle="true"] { border-color: var(--line); background: #10161d; color: #a3b1bf; }
+.fleet-desk[data-idle="true"] span { color: var(--muted); }
+.fleet-tracks {
+  max-height: 314px;
+  min-height: 162px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.fleet-track {
+  min-height: 34px;
+  background: linear-gradient(90deg, transparent calc(50% - .5px), #202a36 calc(50% - .5px), #202a36 calc(50% + .5px), transparent calc(50% + .5px)) 0 0 / calc(100% / 7) 100%;
+}
+.fleet-edge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  container-type: inline-size;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #61778f;
+  cursor: pointer;
+}
+.fleet-wire {
+  position: absolute;
+  inset: 50% calc(50cqw / var(--span)) auto;
+  border-top: 2px solid currentColor;
+  pointer-events: none;
+}
+.fleet-wire::before, .fleet-wire::after { content: ""; position: absolute; }
+.fleet-wire::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  inset: -4px auto auto -3px;
+}
+.fleet-wire::after {
+  border-block: 4px solid transparent;
+  border-left: 7px solid currentColor;
+  inset: -5px -1px auto auto;
+}
+.fleet-edge[data-left="true"] .fleet-wire { transform: scaleX(-1); }
+.fleet-edge[data-loop="true"] .fleet-wire { inset-inline: 8%; }
+.fleet-badge {
+  z-index: 1;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fleet-track[data-tone="old"] .fleet-edge { color: #48586b; }
+.fleet-track[data-tone="old"] .fleet-badge { color: #a3b1bf; background: #10161d; }
+.fleet-track[data-tone="recent"] .fleet-edge,
+.fleet-edge[aria-pressed="true"] { color: #79c0ff; }
+.fleet-edge[aria-pressed="true"] .fleet-badge,
+.fleet-edge:hover .fleet-badge { border-color: #79c0ff; color: #bcdfff; }
+.fleet-empty { margin: 45px 12px; text-align: center; max-width: calc(100vw - 75px); position: sticky; left: 12px; }
+.fleet-preview {
+  min-height: 108px;
+  padding: 13px 18px 15px;
+  border-top: 1px solid var(--line);
+  background: #111922;
+  overflow-wrap: anywhere;
+}
+.fleet-preview-heading { margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.fleet-preview a, .fleet-preview summary { color: #a5d5ff; }
+.fleet-preview summary { cursor: pointer; }
+.fleet-preview p { margin: 4px 0 0; color: #b5c4d5; }
+.fleet-preview details p { white-space: pre-wrap; }
+@media (max-width: 760px) {
+  .fleet-scroll::before {
+    content: "Scroll across to see all roles";
+    position: sticky;
+    left: 12px;
+    display: inline-block;
+    margin-top: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+}
+
+.fleet-instance + .fleet-instance { border-top: 1px solid var(--line); }
+.fleet-instance-heading {
+  padding: 12px 16px 0;
+  position: sticky;
+  left: 0;
+  max-width: 100cqw;
+  overflow-wrap: anywhere;
+}
+.fleet-instance-heading > span { margin-left: 12px; font-size: 12px; }
+.fleet-orders { margin: 6px 0 0; padding-left: 20px; font-size: 12px; }
+.fleet-desk { overflow-wrap: anywhere; }
+.fleet-tracks { min-height: 0; }
+.fleet-empty { margin-block: 12px; }
+.fleet-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fleet-preview li p { white-space: pre-wrap; }
+.fleet-topology { min-width: 0; }
 
 .react-flow__node {
   font-family: inherit;
@@ -975,9 +1115,6 @@ button {
   .grid.two,
   .project-grid {
     grid-template-columns: 1fr;
-  }
-  .fleet {
-    height: 520px;
   }
 }
 
