@@ -7,7 +7,9 @@ Wants=network-online.target
 Type=simple
 User=ethenj
 Group=ethenj
-ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -L 127.0.0.1:19000:127.0.0.1:9000 rl@143.89.46.69
+# Dedicated key created for this tunnel; rl-ip's authorized_keys must contain
+# /home/ethenj/.ssh/id_swarm_rl.pub. No agent is available under systemd.
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o IdentitiesOnly=yes -i /home/ethenj/.ssh/id_swarm_rl -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -L 127.0.0.1:19000:127.0.0.1:9000 rl@143.89.46.69
 Restart=always
 RestartSec=5
 
