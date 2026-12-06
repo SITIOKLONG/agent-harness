@@ -9,10 +9,10 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, select
 from sse_starlette.sse import EventSourceResponse
 
-from .. import evolution, rsi, rsi_strategy, self_review, task_queue
+from .. import evolution, portfolio, rsi, rsi_strategy, self_review, task_queue
 from ..agents import pool
 from ..config import settings
 from ..db import Session
@@ -21,7 +21,7 @@ from ..events import bus
 from ..fleet import read_fleet
 from ..graph import approve_run, execute_run, resume_desk_run
 from ..library import project_library
-from ..models import DeskItem, EventRow, Run
+from ..models import AgentRow, DeskItem, EventRow, Run
 from ..profiles import ProfileError, list_manifests, load_manifest
 from ..store import (
     create_run,
@@ -59,7 +59,7 @@ class Approval(BaseModel):
     approved: bool = True
 
 
-def _event(row: EventRow) -> dict:
+def _event(row: EventRow, project: str | None = None) -> dict:
     return {
         "id": row.id,
         "run_id": row.run_id,
@@ -69,6 +69,7 @@ def _event(row: EventRow) -> dict:
         "kind": row.kind,
         "message": row.message,
         "data": row.data or {},
+        **({"project": project} if project is not None else {}),
     }
 
 
@@ -163,25 +164,48 @@ async def health():
     return {"ok": True, "app": settings.app_name, **({"release_ref": settings.host_release_ref} if settings.host_release_ref else {})}
 
 
+@router.get("/portfolio")
+async def project_portfolio(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return await portfolio.snapshot()
+
+
 @router.get("/fleet/snapshot")
 async def fleet_snapshot():
     async with Session() as session:
-        latest = select(EventRow).order_by(EventRow.id.desc()).limit(50)
-        activity = [_event(row) for row in await session.scalars(latest)]
-        handoffs = [_event(row) for row in await session.scalars(
+        # A Lead plan can use a campaign ID instead of a Run ID. Only durable
+        # matching seat identity can attribute such a status event to a team.
+        scoped = AgentRow.meta["project"].as_string()
+        activity_project = case(
+            (AgentRow.node == "lead:plan", scoped), else_=func.coalesce(Run.project, scoped),
+        )
+        latest = (
+            select(EventRow, activity_project).select_from(EventRow)
+            .outerjoin(Run, Run.id == EventRow.run_id)
+            .outerjoin(AgentRow, and_(
+                EventRow.kind == "status", AgentRow.id == EventRow.data["agent_id"].as_string(),
+                AgentRow.run_id == EventRow.run_id, AgentRow.role == EventRow.role,
+                AgentRow.node == EventRow.node,
+                AgentRow.meta["seat_id"].as_string() == EventRow.data["seat_id"].as_string(),
+            ))
+            .order_by(EventRow.id.desc()).limit(50)
+        )
+        activity = [_event(row, project) for row, project in await session.execute(latest)]
+        handoffs = [_event(row, project) for row, project in await session.execute(
             latest.where(EventRow.kind == "handoff")
         )]
-        active_statuses = ("running", "queued", "waiting_approval")
+        active_statuses = portfolio.ACTIVE
         active = (await session.execute(
-            select(Run.id, Run.goal, Run.status)
+            select(Run.id, Run.goal, Run.status, Run.project)
             .where(Run.status.in_(active_statuses))
             .order_by(Run.created_at.desc(), Run.id)
         )).mappings().all()
-        orders = (await session.scalars(
-            select(DeskItem).join(Run, Run.id == DeskItem.run_id)
+        orders = (await session.execute(
+            select(DeskItem, Run.project).join(Run, Run.id == DeskItem.run_id)
             .where(Run.status.in_(active_statuses), DeskItem.status.in_(("building", "verifying", "verified")))
             .order_by(DeskItem.run_id, DeskItem.item_id)
         )).all()
+    slots = pool.snapshot()
     return {
         "instance_id": settings.instance_id,
         "health": await health(),
@@ -190,11 +214,12 @@ async def fleet_snapshot():
         "active_runs": [dict(row) for row in active],
         "work_orders": [
             {"run_id": row.run_id, "id": row.item_id, "summary": row.spec.get("summary"),
-             "owner": row.owner, "status": row.status}
-            for row in orders
+             "owner": row.owner, "status": row.status, "project": project}
+            for row, project in orders
         ],
-        "slots": pool.snapshot(),
+        "slots": slots,
         "capacities": pool.capacities(),
+        "projects": (await portfolio.snapshot(slots=slots))["projects"],
     }
 
 
@@ -341,10 +366,10 @@ async def library(
 @router.get("/runs/{run_id}/handoffs")
 async def handoffs(run_id: str):
     async with Session() as session:
-        stmt = select(EventRow).where(
+        stmt = select(EventRow, Run.project).outerjoin(Run, Run.id == EventRow.run_id).where(
             EventRow.run_id == run_id, EventRow.kind == "handoff"
         ).order_by(EventRow.id)
-        return [_event(row) for row in (await session.scalars(stmt)).all()]
+        return [_event(row, project) for row, project in (await session.execute(stmt)).all()]
 
 
 @router.get("/runs/{run_id}/work-items")
@@ -387,12 +412,19 @@ async def run_detail(run_id: str):
 
 
 @router.get("/agents")
-async def agents():
+async def agents(project: str | None = None):
+    name = _queue_manifest(project).name if project is not None else None
     return {
-        "slots": pool.snapshot(),
+        "slots": pool.snapshot(name),
         "capacities": pool.capacities(),
-        "recent": await list_agent_runs(50),
+        "recent": await list_agent_runs(50, project=name),
+        **({"project": name, "project_capacities": pool.capacities(name)} if name is not None else {}),
     }
+
+
+@router.get("/projects/{project}/agents")
+async def project_agents(project: str):
+    return await agents(project)
 
 
 @router.get("/runs/{run_id}/report")

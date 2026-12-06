@@ -3,10 +3,11 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 
-from .deployment_control import admit
 from .db import Session
+from .deployment_control import admit
+from .identity import seat_id
 from .models import AgentRow, EventRow, NodeRun, Run, VerdictRow
 from .schemas import RunInfo, Stats
 
@@ -43,6 +44,11 @@ async def get_run(run_id: str) -> RunInfo | None:
     async with Session() as session:
         run = await session.get(Run, run_id)
         return _run_info(run) if run else None
+
+
+async def get_run_project(run_id: str) -> str | None:
+    async with Session() as session:
+        return await session.scalar(select(Run.project).where(Run.id == run_id))
 
 
 async def update_run(run_id: str, **fields) -> None:
@@ -228,23 +234,32 @@ async def finish_agent(agent_id: str, status: str) -> None:
         await session.commit()
 
 
-async def list_agent_runs(limit: int = 50) -> list[dict]:
+async def list_agent_runs(limit: int = 50, *, project: str | None = None) -> list[dict]:
+    recorded = AgentRow.meta["project"].as_string()
+    owner = case((AgentRow.node == "lead:plan", recorded), else_=func.coalesce(Run.project, recorded))
     async with Session() as session:
-        stmt = select(AgentRow).order_by(AgentRow.started_at.desc()).limit(limit)
-        rows = (await session.execute(stmt)).scalars().all()
+        stmt = (
+            select(AgentRow, owner).outerjoin(Run, Run.id == AgentRow.run_id)
+            .order_by(AgentRow.started_at.desc(), AgentRow.id.desc()).limit(limit)
+        )
+        if project is not None:
+            stmt = stmt.where(owner == project)
+        rows = (await session.execute(stmt)).all()
         return [
             {
                 "id": r.id,
                 "run_id": r.run_id,
                 "role": r.role,
                 "name": r.name,
+                "project": own_project,
+                "seat_id": seat_id(own_project, r.name) if own_project and r.name else None,
                 "status": r.status,
                 "node": r.node,
                 "model": r.model,
                 "started_at": r.started_at,
                 "ended_at": r.ended_at,
             }
-            for r in rows
+            for r, own_project in rows
         ]
 
 

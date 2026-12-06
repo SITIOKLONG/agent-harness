@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     instance_id: str = ""
     fleet_read_token: str = ""
     fleet_registry: Path | None = None
+    dashboard_audit_file: Path | None = None
     learning_replay_dir: Path | None = None
     external_worker_tokens: dict[str, str] = {}
     host_release_ref: str = ""
@@ -29,6 +30,7 @@ class Settings(BaseSettings):
     checkpointer: str = "memory"  # memory | sqlite | postgres
     checkpointer_url: str = "checkpoints.db"
 
+    delegated_projects: str = ""
     profiles_dir: str = "profiles"
     runs_dir: str = "runs"
 
@@ -46,10 +48,12 @@ class Settings(BaseSettings):
     worker_token: str = ""
 
     builder_slots: int = 3
+    lead_slots: int = 1
     red_team_slots: int = 3
     strategist_slots: int = 2
     rsi_project: str = "agent-harness"
     rsi_base_ref: str = "HEAD"
+    work_checks_dir: Path | None = None
     rsi_interval_s: int = 30
     self_review_interval_s: int = Field(default=900, ge=1)
     self_review_timeout_s: int = Field(default=15, ge=1, le=60)

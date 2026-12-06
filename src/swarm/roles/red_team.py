@@ -178,5 +178,9 @@ async def review(
             failure = exc
 
     if failure:
-        raise ReviewerUnavailable("Configured model reviewer did not respond") from failure
+        status = getattr(failure, "status_code", None)
+        http = f", HTTP {status}" if type(status) is int and 400 <= status < 600 else ""
+        raise ReviewerUnavailable(
+            f"Configured model review failed ({type(failure).__name__}{http})"
+        ) from failure
     return _heuristic(metrics, parent_score, diff, manifest.score)

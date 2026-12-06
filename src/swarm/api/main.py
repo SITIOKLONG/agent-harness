@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hmac
 import logging
+import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -111,6 +112,7 @@ async def dashboard_auth(request: Request, call_next):
         headers={"WWW-Authenticate": 'Basic realm="agent-harness"'},
     )
 
+mimetypes.add_type("image/webp", ".webp")
 if settings.learning_replay_dir and settings.learning_replay_dir.is_dir():
     app.mount("/assets/learning-replay", StaticFiles(directory=settings.learning_replay_dir), name="learning-replay")
 

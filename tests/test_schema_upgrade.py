@@ -55,3 +55,14 @@ async def test_populated_rsi_schema_adds_safe_acceptance_default(monkeypatch, tm
         assert [c["name"] for c in columns].count("gate_accept") == 1
     finally:
         await engine.dispose()
+
+
+def test_software_review_lens_can_store_every_configured_provider_label():
+    from sqlalchemy.dialects import postgresql
+    from swarm.models import VerdictRow
+    from swarm.roles.red_team import SOFTWARE_LENSES
+
+    size = getattr(VerdictRow.__table__.c.lens.type.dialect_impl(postgresql.dialect()), "length", None)
+    for lens in SOFTWARE_LENSES:
+        for provider in ("deepseek", "codex"):
+            assert size is None or len(f"{lens}/{provider}") <= size

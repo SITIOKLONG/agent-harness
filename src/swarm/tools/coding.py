@@ -47,12 +47,17 @@ def _builder_env() -> dict[str, str]:
     control = {name.upper() for name in Settings.model_fields} - {"DEEPSEEK_API_KEY"}
     control.update({"CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "CODEX_PERMISSION_PROFILE"})
     return {key: value for key, value in os.environ.items()
-            if key.upper() not in control and not key.startswith("SWARM_")}
+            if key.upper() not in control and not key.startswith(("SWARM_", "FLEET_"))}
 
 
 def _backends() -> list[str]:
     items = [b.strip() for b in settings.builder_backends.split(",") if b.strip()]
     return items or [settings.builder_backend]
+
+
+def builder_backend(variant: int) -> str:
+    backends = _backends()
+    return backends[variant % len(backends)]
 
 
 def _reported_failure(stdout: str, backend: str) -> str | None:
@@ -229,8 +234,7 @@ async def build(
     attempt: int,
     variant: int = 0,
 ) -> BuildResult:
-    backends = _backends()
-    backend = backends[variant % len(backends)]
+    backend = builder_backend(variant)
     if backend == "mock":
         if manifest.paired_benchmark:
             raise BuilderUnavailable("A research benchmark requires a real builder, not mock")

@@ -142,7 +142,7 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
         index = indices[item.id]
         wt = pulse = None
         try:
-            slot = None if submitted else await pool.acquire("builder", run_id, name)
+            slot = None if submitted else await pool.acquire("builder", run_id, name, model=coding.builder_backend(index))
             outcome = "done"
             nid = None
             try:

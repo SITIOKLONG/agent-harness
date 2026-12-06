@@ -17,6 +17,7 @@ from .config import settings
 from .db import Session, lock_project
 from .events import bus
 from .schemas import Event, utcnow
+from . import dashboard_audit
 from .models import EvolutionAudit, EvolutionPolicy, EvolutionSample, Run
 from .proof_profile import FocusedCase, is_focused
 
@@ -82,6 +83,7 @@ async def history(project: str, *, limit: int = 18, run_id: str | None = None) -
         samples = await session.scalars(sample_query.order_by(EvolutionSample.created_at.desc()).limit(limit))
         audit = await session.get(EvolutionAudit, project)
         return {"enabled": settings.rsi_policy_evolution,
+                "dashboard_audit": dashboard_audit.current(project),
                 "audit": {"checked_at": audit.checked_at.isoformat(), "checked_items": audit.checked_items,
                           "findings": audit.findings} if audit else None,
                 "policies": [_view(x) for x in policies],

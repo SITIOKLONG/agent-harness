@@ -28,7 +28,7 @@ def test_self_changes_cannot_rewrite_acceptance_or_approval():
     from swarm.tools import guard
 
     profile = load_manifest("agent-harness")
-    paths = ("src/swarm/rsi_acceptance.py", "src/swarm/graph.py", "src/swarm/config.py",
+    paths = ("src/swarm/rsi_acceptance.py", "src/swarm/graph.py", "src/swarm/config.py", "src/swarm/selection_checks.py",
              "src/swarm/roles/publisher.py", "src/swarm/tools/verify.py", "docs/test_release_fleet.py")
     paths += ("src/swarm/deployment_control.py", "src/swarm/api/host_deployments.py",
               "src/swarm/release_followup.py", "src/swarm/deployment_requests.py",
@@ -38,3 +38,12 @@ def test_self_changes_cannot_rewrite_acceptance_or_approval():
             guard.check({}, {path: "change"}, allow=profile.allow, deny=profile.deny, protected=profile.protected)
     changes = {"src/swarm/evolution.py": "candidate", "src/swarm/test_acceptance_trial.py": "proof"}
     assert guard.check({}, changes, allow=profile.allow, deny=profile.deny, protected=profile.protected) == []
+
+
+def test_delegated_profile_retains_history_but_disables_new_dispatch(monkeypatch):
+    from swarm.config import settings
+
+    monkeypatch.setattr(settings, "delegated_projects", " mock ")
+    assert not load_manifest("mock").enabled
+    assert load_manifest("agent-harness").enabled
+    assert "mock" in {profile.name for profile in list_manifests()}

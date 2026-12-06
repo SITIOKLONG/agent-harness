@@ -34,6 +34,8 @@ def load_manifest(name: str) -> Manifest:
                 if (manifest.name != "project" or manifest.repo != str(root)
                         or manifest.worktree != "git" or manifest.backend != "local"):
                     raise ProfileError("installation profile must target its parent Git repository")
+            if manifest.name in {part.strip() for part in settings.delegated_projects.split(",")}:
+                manifest.enabled = False
             return manifest
     raise ProfileError(f"profile not found: {name}")
 

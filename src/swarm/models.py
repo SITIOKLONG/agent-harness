@@ -66,7 +66,7 @@ class VerdictRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[str] = mapped_column(String(32), index=True)
     decision: Mapped[str] = mapped_column(String(16), default="block")
-    lens: Mapped[str] = mapped_column(String(32), default="")
+    lens: Mapped[str] = mapped_column(Text, default="")
     reasons: Mapped[list] = mapped_column(JSON, default=list)
     risks: Mapped[list] = mapped_column(JSON, default=list)
     confidence: Mapped[float] = mapped_column(Float, default=0.5)

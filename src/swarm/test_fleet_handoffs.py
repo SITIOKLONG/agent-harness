@@ -13,6 +13,15 @@ from swarm.messages import handoff
 from swarm.models import AgentRow, EventRow, Run
 
 
+def test_web_graph_keeps_recorded_seats_and_project_buckets():
+    web = Path(__file__).resolve().parents[2] / "web"
+    result = subprocess.run(
+        ["node", "--experimental-strip-types", "src/tests/fleet-seats.mjs"],
+        cwd=web, text=True, capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.asyncio
 async def test_fleet_handoff_attribution():
     await init_db()

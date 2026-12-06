@@ -22,6 +22,11 @@ def _initialize_schema(conn) -> None:
         # Serialize the startup DDL for API processes sharing this database.
         conn.exec_driver_sql("SELECT pg_advisory_xact_lock(672204376455424810)")
     Base.metadata.create_all(conn)
+    if conn.dialect.name == "postgresql":
+        # Software review lenses include both the full lens name and its provider.
+        lens = next(c for c in inspect(conn).get_columns("verdicts") if c["name"] == "lens")
+        if getattr(lens["type"], "length", None) is not None:
+            conn.exec_driver_sql("ALTER TABLE verdicts ALTER COLUMN lens TYPE TEXT")
     # create_all only adds tables. The first RSI schema predates explicit
     # gate-based acceptance; those existing milestones must retain manual review.
     flag = next((column for column in inspect(conn).get_columns("rsi_work")

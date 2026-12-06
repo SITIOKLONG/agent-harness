@@ -29,6 +29,14 @@ async def read_fleet(registry: Path) -> list[dict]:
             raise ValueError("Fleet URL must be an HTTP(S) dashboard URL without credentials")
         if entry["instance_id"] in ids:
             raise ValueError("duplicate Fleet instance ID")
+        aliases = entry.get("project_aliases", {})
+        if not isinstance(aliases, dict) or any(
+            not isinstance(part, str) or not part.strip() or len(part) > 120
+            for pair in aliases.items() for part in pair
+        ):
+            raise ValueError("project_aliases must map profile names to display names")
+        if "label" in entry and not isinstance(entry["label"], str):
+            raise ValueError("Fleet label must be a string")
         ids.add(entry["instance_id"])
 
     async with httpx.AsyncClient(timeout=3, trust_env=False, follow_redirects=False) as client:
@@ -36,6 +44,9 @@ async def read_fleet(registry: Path) -> list[dict]:
             instance_id = entry["instance_id"]
             url = entry["url"].rstrip("/")
             row = {"instance_id": instance_id, "dashboard_url": url + "/", "status": "offline"}
+            for key in ("label", "project_aliases"):
+                if key in entry:
+                    row[key] = entry[key]
             token = os.getenv(entry["token_env"])
             if not token:
                 return row
@@ -52,7 +63,7 @@ async def read_fleet(registry: Path) -> list[dict]:
                         row.update(status="online", health=data["health"], activity=data["activity"],
                                    handoffs=data["handoffs"])
                         for key, expected in (("active_runs", list), ("work_orders", list),
-                                              ("slots", list), ("capacities", dict)):
+                                              ("slots", list), ("capacities", dict), ("projects", list)):
                             if isinstance(data.get(key), expected):
                                 row[key] = data[key]
             except (TimeoutError, httpx.HTTPError, KeyError, TypeError, ValueError):

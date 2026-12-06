@@ -4,12 +4,13 @@ import asyncio
 import json
 import logging
 from contextlib import AsyncExitStack
+from pathlib import Path
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import update
 
-from . import benchmark, cooperative, desk, rsi_strategy, self_review
+from . import benchmark, cooperative, desk, rsi_strategy, selection_checks, self_review
 from .agents import pool
 from .deployment_control import admit
 from .config import settings
@@ -124,6 +125,32 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             data={"score": kw.get("score")},
         )
 
+    async def dispatch(state: SwarmState):
+        node = "lead:dispatch"
+        slot = await pool.acquire("lead", run_id, node, model="policy:project-dispatch", project=manifest.name)
+        outcome = "failed"
+        try:
+            nid = await begin(node, "lead")
+            challenger = manifest.second_strategist and manifest.builder_mode == "competitive"
+            assignment = {
+                "project": manifest.name, "base_ref": state.get("base_ref"),
+                "goal": state.get("goal", ""), "mode": manifest.builder_mode, "challenger": challenger,
+                "from_slot": slot.name, "from_agent_id": slot.agent_id,
+            }
+            if not manifest.enabled:
+                detail = "Project disabled. Its Lead stopped dispatch before assigning a strategist."
+                await end(nid, node, "lead", "blocked", detail=detail, metrics=assignment)
+                return {"status": "blocked", "error": detail}
+            detail = ("Dispatch two independent strategies." if challenger else "Dispatch one strategy.")
+            if state.get("backtracked_from"):
+                detail += f" Carry forward the evidence from {state['backtracked_from']}."
+            await emit(node, "lead", "decision", detail, assignment)
+            await end(nid, node, "lead", "done", detail=detail, metrics=assignment)
+            outcome = "done"
+            return {"lead_assignment": assignment}
+        finally:
+            await pool.release(slot, outcome)
+
     async def strategize(state: SwarmState):
         history = await recent_runs(manifest.name)
         feedback = state.get("search_feedback", "")
@@ -139,6 +166,12 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             nid = await begin(name, "strategist")
             outcome = "failed"
             try:
+                assignment = state.get("lead_assignment") or {}
+                if assignment:
+                    await handoff(run_id, "lead:dispatch", name, "project_assignment",
+                                  assignment["goal"] or "Plan the next project improvement.",
+                                  from_slot=assignment["from_slot"], from_agent_id=assignment["from_agent_id"],
+                                  to_slot=slot_name, to_agent_id=slot.agent_id)
                 if feedback:
                     await handoff(run_id, f"{state['backtracked_from']}/prune", name,
                                   "backtrack_feedback", feedback, to_slot=slot_name,
@@ -163,7 +196,9 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             finally:
                 await pool.release(slot, outcome)
 
-        plans = await asyncio.gather(plan(False), plan(True)) if manifest.second_strategist and manifest.builder_mode == "competitive" else [await plan(False)]
+        decision = state.get("lead_assignment") or {}
+        challenger = decision.get("challenger", manifest.second_strategist and manifest.builder_mode == "competitive")
+        plans = await asyncio.gather(plan(False), plan(True)) if challenger else [await plan(False)]
         planned = [item for item in plans if item]
         return {"task_spec": planned[0]["spec"], "plans": planned, "attempt": 0}
 
@@ -176,7 +211,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             plan = plans[i % len(plans)]
             spec = TaskSpec(**plan["spec"])
             name = f"build#{attempt}.{i}"
-            slot = await pool.acquire("builder", run_id, name)
+            slot = await pool.acquire("builder", run_id, name, model=coding.builder_backend(i))
             nid = ""
             wt = None
             outcome = "failed"
@@ -346,6 +381,67 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         )
         return {**c, "metrics": m.model_dump(), "score": m.score, "passed": m.passed}
 
+    async def choose_tied(state: SwarmState, tied: list[dict]) -> tuple[dict, str, str | None]:
+        """A host test may break a smoke tie, never take the place of normal gates."""
+        if len(tied) == 1 or not settings.work_checks_dir:
+            return tied[0], "smoke_ok", None
+        fallback = tied[0], "smoke_ok", None
+        try:
+            contract = await selection_checks.contract_for(manifest, run_id, state.get("base_ref"))
+        except selection_checks.Unavailable as exc:
+            await emit(node="verify:selection", role="verifier", kind="error", message=str(exc))
+            return {}, "selection_unavailable", str(exc)
+        if contract is None:
+            return fallback
+        attempt = state.get("attempt", 0)
+        contract_data = contract.summary()
+        baseline = None
+        parent_node = "verify:select-parent"
+        nid = await begin(parent_node, "verifier")
+        try:
+            baseline = await worktree.create(
+                manifest, run_id, suffix=f"-selection-base-{attempt}", base_ref=contract.base_ref,
+            )
+            parent = await selection_checks.probe(contract, baseline.path)
+        except (OSError, RuntimeError, TimeoutError):
+            parent = selection_checks.Probe("unavailable", "Could not construct the pinned comparator baseline")
+        finally:
+            if baseline:
+                await worktree.remove(baseline)
+        parent_valid = parent.state == "assertion_failed"
+        await end(nid, parent_node, "verifier", "done" if parent_valid else "failed",
+                  metrics={**contract_data, **parent.data()}, detail=parent.reason)
+        await emit(node=parent_node, role="verifier", kind="metric",
+                   message="Pinned parent failed comparator assertion as expected" if parent_valid
+                   else "Operator comparator did not establish a failing pinned-parent assertion",
+                   data={**contract_data, **parent.data()})
+        if not parent_valid:
+            return {}, "selection_unavailable", "Operator comparator did not establish a failing pinned-parent assertion"
+
+        async def compare(candidate: dict):
+            name = f"verify:select#{attempt}.{candidate['index']}"
+            path = Path(candidate["worktree"]).resolve()
+            allowed = Path(settings.runs_dir).resolve() / run_id
+            nid = await begin(name, "verifier", candidate["worktree"])
+            if path.parent != allowed:
+                result = selection_checks.Probe("unavailable", "Candidate worktree is outside this run")
+            else:
+                result = await selection_checks.probe(contract, str(path))
+            proof = {**contract_data, **result.data(), "candidate": candidate["index"]}
+            await end(nid, name, "verifier", "done" if result.state == "passed" else "failed",
+                      metrics=proof, detail=result.reason)
+            await emit(node=name, role="verifier", kind="metric",
+                       message=f"Candidate {candidate['index']} selection: {result.state}", data=proof)
+            return candidate, result
+
+        checks = await asyncio.gather(*(compare(c) for c in tied))
+        if any(result.state == "unavailable" for _, result in checks):
+            return {}, "selection_unavailable", "An operator candidate selection check was unavailable"
+        winning = [candidate for candidate, result in checks if result.state == "passed"]
+        if not winning:
+            return {}, "selection_failed", "No smoke-tied candidate satisfied the scoped operator assertion"
+        return winning[0], "smoke_ok", None
+
     async def verify_smoke(state: SwarmState):
         attempt = state.get("attempt", 0)
         candidates = state.get("candidates", [])
@@ -353,11 +449,11 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         results = await asyncio.gather(*(smoke_candidate(c, attempt) for c in candidates)) if candidates else []
         passed = [c for c in results if c.get("passed") and c.get("score") is not None]
         winner: dict = {}
+        status, selection_error = "smoke_fail", None
         if passed:
-            if manifest.score == "max":
-                winner = max(passed, key=lambda c: c["score"])
-            else:
-                winner = min(passed, key=lambda c: c["score"])
+            top = (max if manifest.score == "max" else min)(c["score"] for c in passed)
+            tied = [c for c in passed if c["score"] == top]
+            winner, status, selection_error = await choose_tied(state, tied)
 
         for c in results:
             keep = bool(winner) and c.get("index") == winner.get("index")
@@ -380,7 +476,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             message=(
                 f"winner: candidate {winner.get('index')} score={winner.get('score')}"
                 if winner
-                else "no candidate passed smoke"
+                else selection_error or "no candidate passed smoke"
             ),
             data={"winner": winner.get("index"), "candidates": len(results)},
         )
@@ -388,9 +484,9 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             "candidates": results,
             "winner": winner,
             "m_smoke": winner.get("metrics", {}),
-            "status": "smoke_ok" if winner else "smoke_fail",
-            "failure_stage": "smoke",
-            "error": None if winner else "; ".join(
+            "status": status,
+            "failure_stage": "selection" if selection_error else "smoke",
+            "error": None if winner else selection_error or "; ".join(
                 str((c.get("metrics") or {}).get("error") or c.get("error") or "smoke gate failed")
                 for c in results
             )[:1000],
@@ -399,6 +495,8 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
     def route_smoke(state: SwarmState) -> str:
         if state.get("winner"):
             return "medium"
+        if state.get("status") == "selection_unavailable":
+            return "end"
         if state.get("attempt", 0) < settings.max_attempts:
             return "retry"
         return "giveup"
@@ -523,7 +621,8 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             backend = backends[j % len(backends)]
             label = f"{lens}/{backend}"
             name = f"red_team#{j}"
-            slot = await pool.acquire("red_team", run_id, name)
+            model = f"codex:{settings.red_team_codex_model}" if backend == "codex" else f"{backend}:{settings.deepseek_model}"
+            slot = await pool.acquire("red_team", run_id, name, model=model)
             nid = await begin(name, "red_team")
             outcome = "failed"
             try:
@@ -789,6 +888,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         )
         return {"status": "pruned"}
 
+    g.add_node("lead_dispatch", dispatch)
     g.add_node("strategize", strategize)
     g.add_node("build", build)
     g.add_node("cooperate", cooperate)
@@ -802,7 +902,9 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
     g.add_node("prune", prune)
     g.add_node("review_failure", review_failure)
 
-    g.add_edge(START, "strategize")
+    g.add_edge(START, "lead_dispatch")
+    g.add_conditional_edges("lead_dispatch", lambda s: "stop" if s.get("status") == "blocked" else "go",
+                            {"stop": END, "go": "strategize"})
     if manifest.builder_mode == "cooperative":
         g.add_edge("strategize", "cooperate")
         g.add_conditional_edges(
@@ -815,7 +917,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
     g.add_conditional_edges(
         "verify_smoke",
         route_smoke,
-        {"medium": "verify_medium", "retry": "debug", "giveup": "prune"},
+        {"medium": "verify_medium", "retry": "debug", "giveup": "prune", "end": END},
     )
     g.add_edge("debug", "build")
     g.add_conditional_edges(

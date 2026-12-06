@@ -33,3 +33,8 @@ async def test_mock_run_reaches_merged():
         and event["data"]["topic"] == "task_spec"
         for event in messages
     )
+
+    dispatch = next(e["data"] for e in messages if e["data"]["topic"] == "project_assignment")
+    assert dispatch["from_seat_id"] == "mock/lead-1"
+    assert dispatch["to_seat_id"].startswith("mock/strategist-")
+    assert dispatch["from_agent_id"] and dispatch["to_agent_id"]
