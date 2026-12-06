@@ -204,6 +204,7 @@ async def test_project_run_api_records_fleet_handoffs_and_scoped_measurements(tm
 @pytest.mark.asyncio
 async def test_duplicated_control_returns_to_lead_before_preflight(tmp_path, monkeypatch):
     spec = sample(tmp_path)
+    spec.interim_evaluation = "training-only"
     matrices = 0
     reviews = 0
 
@@ -229,3 +230,4 @@ async def test_duplicated_control_returns_to_lead_before_preflight(tmp_path, mon
     monkeypatch.setattr(run, "model", dispatch)
     result = await run.execute(spec, tmp_path / "trial")
     assert (matrices, reviews, result["status"]) == (2, 1, "completed")
+    assert set(result["arms"]["CTRL"]) == set(result["arms"]["learning-rate"]) == {"8"}

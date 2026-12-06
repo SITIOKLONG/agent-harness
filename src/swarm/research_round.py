@@ -49,6 +49,7 @@ class Round(Contract):
     hardware: str = Field(min_length=1)
     visual_reporter: list[str] | None = Field(default=None, min_length=1)
     milestones: list[int] = Field(min_length=2)
+    interim_evaluation: Literal["external", "training-only"] = "external"
     seeds: list[int] = Field(min_length=1)
     cases: list[Case] = Field(min_length=2)
     # Each pre-authorized factor names one editable implementation file.
@@ -494,7 +495,10 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None, invok
                     ):
                         raise ValueError("Training throughput missing or below the locked minimum")
                     await event("Worker", f"{label} step {step} on {slot}, {speed:g} steps/s")
-                    evaluations.create_task(evaluate(label, step, artifact))
+                    if step == spec.milestones[-1] or spec.interim_evaluation == "external":
+                        evaluations.create_task(evaluate(label, step, artifact))
+                    elif diagnostics := result.get("training_diagnostics"):
+                        await event("Worker", {"arm": label, "step": step, "training_only": diagnostics})
                     checkpoint, previous_step = artifact, step
         finally:
             released = await adapter(trainer, {**args, "action": "release"}, spec.timeout_s)
@@ -508,6 +512,7 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None, invok
             "min_gain": spec.min_gain,
             "guardrails": spec.maxima,
             "milestones": spec.milestones,
+            "interim_evaluation": spec.interim_evaluation,
             "success_step": spec.milestones[-1],
             "seeds": spec.seeds,
             "hardware": spec.hardware,
