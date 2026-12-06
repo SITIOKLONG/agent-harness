@@ -9,12 +9,12 @@ second_strategist: true
 verify:
   smoke: >-
     env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=src
-    "$SWARM_REPO/.venv/bin/python" -m pytest -q
+    "$SWARM_REPO/.venv/bin/python" -m pytest -q -o junit_family=xunit1 --junitxml "$SWARM_JUNIT_XML"
     tests/test_guard.py tests/test_manifest.py &&
     echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'
   medium: >-
     env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=src
-    "$SWARM_REPO/.venv/bin/python" -m pytest -q &&
+    "$SWARM_REPO/.venv/bin/python" -m pytest -q -o junit_family=xunit1 --junitxml "$SWARM_JUNIT_XML" &&
     echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'
   full: >-
     set -- tests src/swarm/test_*.py docs/test_desk_v1.py docs/test_external_workers.py docs/test_supply_dispatch.py;
