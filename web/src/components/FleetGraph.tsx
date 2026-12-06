@@ -51,7 +51,6 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
 }) {
   const scene = useRef<HTMLDivElement>(null);
   const [curve, setCurve] = useState("");
-  const activity = group.routes[0];
   useLayoutEffect(() => {
     const root = scene.current;
     if (!root || !selection) { setCurve(""); return; }
@@ -117,10 +116,6 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
         {routeList(sent.filter(route => !seats.some(seat => route.from.id === seat.id)))}
       </div>;
     })}
-    {activity && <button className="fleet-map-message" type="button" onClick={() => onRoute(activity.key)}>
-      <small>{activity.historical ? "Last recorded handoff" : "Latest handoff"}</small>
-      <strong>{direction(activity)}</strong><time dateTime={activity.events[0].ts}>{formatClock(activity.events[0].ts)}</time>
-    </button>}
   </div>;
 }
 

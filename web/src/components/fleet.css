@@ -215,7 +215,7 @@
 /* Original desk positions with a separate control for every named seat. */
 .fleet-page .fleet-desk-map {
   display: grid; align-items: center; justify-items: center;
-  grid-template-areas: "lead builder strategist" "verifier message red_team" "hub publisher writer";
+  grid-template-areas: "lead builder strategist" "verifier . red_team" "hub publisher writer";
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 26px 5%; padding: 25px 5%; min-height: 460px;
 }
@@ -228,11 +228,6 @@
 .fleet-page .fleet-map-seat small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 3px; }
 .fleet-page .fleet-map-seat[data-seat-state="resting"] small::before { background: var(--muted); box-shadow: none; }
 .fleet-page .fleet-map-seat[aria-pressed=true], .fleet-page .fleet-map-seat:hover { border-color: rgb(var(--seat-rgb)); }
-.fleet-map-message { grid-area: message; z-index: 1; display:grid; gap:5px; width:100%; max-width:245px;
-  padding:10px; text-align:left; border:1px solid #315460; background:#0c1c25; color:var(--text); cursor:pointer; }
-.fleet-map-message small { color:var(--muted); }
-.fleet-map-message strong { color:var(--cyan); font:600 12px var(--fleet-mono); overflow-wrap:anywhere; }
-.fleet-map-message time { font-size: 12px; color: var(--muted); }
 .fleet-route-total { color: var(--fleet-muted); font: 11px var(--fleet-mono); }
 .fleet-page .fleet-map-routes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; list-style: none; margin: 3px 0 7px 6px; padding: 0 0 0 6px; border-left: 1px solid rgb(var(--seat-rgb) / .45); }
 .fleet-page .fleet-map-routes .fleet-track { position: static; width: 100%; min-width: 0; max-width: none; transform: none; --route-color: rgb(var(--seat-rgb)); }
