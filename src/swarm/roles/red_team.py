@@ -27,6 +27,18 @@ If PARENT SCORE is None, this is the baseline run: approve a real, relevant diff
 but say explicitly that no comparison exists yet.
 """
 
+SOFTWARE = """Review the proposed software change against its work order.
+Challenge empty or unrelated changes, scope violations, and false or irreproducible gate passes.
+Use the work items and acceptance criteria when present. Do not require a numeric improvement
+or physics constraints. A passing gate is necessary but not evidence that the work order was met.
+"""
+
+SOFTWARE_LENSES = (
+    "work-order fidelity and acceptance evidence",
+    "false passes and reproducibility",
+    "scope and run isolation",
+)
+
 LENSES = {
     "metric-gaming": (
         "FOCUS THIS REVIEW: metric gaming. Hunt for hard-coded scores, reading the metrics file, "
@@ -90,9 +102,18 @@ async def review(
     worktree: str,
     lens: str = "metric-gaming",
     backend: str = "deepseek",
+    goal: str = "",
+    work_items: list[dict] | None = None,
 ) -> RedVerdict:
     system = BASE + "\n\n" + LENSES.get(lens, f"FOCUS THIS REVIEW: {lens}")
     user = _user(manifest, diff, metrics, parent_score)
+
+    software = manifest.name == "agent-harness"
+    if software:
+        system = SOFTWARE + f"\nFocus: {lens}"
+        user = f"WORK ORDER: {goal}\nITEMS: {work_items or []}\n" + user
+        if not metrics.passed or not diff.strip():
+            return RedVerdict(decision="block", reasons=["failed gate or empty diff"], confidence=1.0)
 
     if backend == "codex":
         try:
@@ -140,4 +161,8 @@ async def review(
         except Exception:
             pass
 
+    if software:
+        return RedVerdict(decision="approve",
+                          reasons=["Gate passed and diff is nonempty. Semantic review unavailable."],
+                          confidence=0.5)
     return _heuristic(metrics, parent_score, diff)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .install import INSTALL_DIR
@@ -45,6 +46,8 @@ class Settings(BaseSettings):
     strategist_slots: int = 2
     rsi_base_ref: str = "HEAD"
     rsi_interval_s: int = 30
+    self_review_interval_s: int = Field(default=900, ge=1)
+    self_review_timeout_s: int = Field(default=15, ge=1, le=60)
     red_team_policy: str = "majority"  # any | majority
 
     # ── model routing ────────────────────────────────────────────────

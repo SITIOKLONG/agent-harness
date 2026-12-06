@@ -5,6 +5,7 @@ import { api } from "../api";
 import { Pill } from "../components/Pill";
 import { ProjectQueue } from "../components/ProjectQueue";
 import { ProjectSwarm } from "../components/ProjectSwarm";
+import { SelfReview } from "../components/SelfReview";
 import { RunTree } from "../components/RunTree";
 import { RunView } from "../components/RunView";
 
@@ -91,6 +92,8 @@ export default function Project() {
 
       <ProjectSwarm key={name} project={name} runs={runs.data ?? []} agents={agents.data} />
       <ProjectQueue key={name} project={name} enabled={!!project?.enabled} />
+
+      {selfProject && <SelfReview />}
 
       {selfProject && (
         <section className="card rsi-control" aria-label="Continuous improvement">

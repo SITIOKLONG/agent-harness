@@ -12,7 +12,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from .config import settings
 from .db import Session
 from .graph import approve_run, execute_run
-from .models import ProjectQueue, QueueTask, Run
+from .models import ProjectQueue, QueueTask, Run, SelfReviewFinding
 from .profiles import ProfileError, load_manifest
 from .schemas import Manifest
 from .store import update_run
@@ -46,15 +46,24 @@ async def _rows(session, project: str):
 
 async def snapshot(manifest: Manifest) -> list[dict]:
     async with Session() as session:
+        held = await _held(session, manifest.name)
         return [
             dict(id=task.id, goal=task.goal, priority=task.priority,
-                 status=_status(task, run, manifest), run_id=task.run_id)
+                 status=_status(task, run, manifest), run_id=task.run_id,
+                 **({"triage_required": True} if task.id in held and not task.skipped else {}))
             for task, run in await _rows(session, manifest.name)
         ]
 
 
+async def _held(session, project: str) -> set[int]:
+    return set(await session.scalars(select(SelfReviewFinding.task_id).where(
+        SelfReviewFinding.project == project, SelfReviewFinding.released.is_(False),
+    )))
+
+
 async def advance(
     manifest: Manifest, *, add: tuple[str, int] | None = None, skip: int | None = None,
+    triage: tuple[int, bool] | None = None,
 ) -> int | None:
     """Serialize queue edits and atomically commit a new run with its task claim."""
     project = manifest.name
@@ -77,11 +86,26 @@ async def advance(
             if match is None or _status(*match, manifest) != "blocked":
                 raise ValueError("Only a blocked task in this project can be skipped")
             match[0].skipped = True
+        if triage is not None:
+            task_id, release = triage
+            finding = await session.scalar(select(SelfReviewFinding).where(
+                SelfReviewFinding.project == project, SelfReviewFinding.task_id == task_id,
+                SelfReviewFinding.released.is_(False),
+            ))
+            task = next((task for task, _ in rows if task.id == task_id), None)
+            if finding is None or task is None or _status(task, None, manifest) != "pending":
+                raise ValueError("This finding is not awaiting triage")
+            if not release:
+                task.skipped = True
+                return task_id
+            finding.released = True
         if not manifest.enabled or any(
             _status(task, run, manifest) in {"running", "blocked"} for task, run in rows
         ):
             return task_id
-        pending = next((task for task, run in rows if _status(task, run, manifest) == "pending"), None)
+        held = await _held(session, project)
+        pending = next((task for task, run in rows
+                        if task.id not in held and _status(task, run, manifest) == "pending"), None)
         if pending is not None:
             parent = None
             if manifest.worktree == "git":

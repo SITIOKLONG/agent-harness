@@ -24,7 +24,11 @@ export function ProjectQueue({ project, enabled }: { project: string; enabled: b
     mutationFn: (id: number) => api.skipTask(project, id),
     onSuccess: refresh,
   });
-  const error = queue.error || add.error || skip.error;
+  const triage = useMutation({
+    mutationFn: ({ id, release }: { id: number; release: boolean }) => api.triageSelfReview(id, release),
+    onSuccess: refresh,
+  });
+  const error = queue.error || add.error || skip.error || triage.error;
   return (
     <section className="card" aria-label="Task queue">
       <div className="card-title">Task queue</div>
@@ -48,6 +52,13 @@ export function ProjectQueue({ project, enabled }: { project: string; enabled: b
               {task.goal} <span className="muted">· priority {task.priority}</span>{" "}
               <Pill status={task.status} />{" "}
               {task.run_id && <Link to={`/r/${task.run_id}`}>Run {task.run_id}</Link>}{" "}
+              {task.triage_required && <>
+                <span className="muted">Awaiting human triage</span>{" "}
+                <button className="btn" disabled={!enabled || triage.isPending}
+                  onClick={() => triage.mutate({ id: task.id, release: true })}>Release to queue</button>{" "}
+                <button className="btn" disabled={triage.isPending}
+                  onClick={() => triage.mutate({ id: task.id, release: false })}>Dismiss</button>
+              </>}
               {task.status === "blocked" && (
                 <button className="btn" disabled={skip.isPending} onClick={() => skip.mutate(task.id)}>
                   Skip blocked task

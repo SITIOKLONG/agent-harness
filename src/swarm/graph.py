@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import update
 
-from . import cooperative, desk
+from . import cooperative, desk, self_review
 from .agents import pool
 from .config import settings
 from .db import Session
@@ -303,7 +303,10 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             role="verifier",
             kind="metric",
             message=f"candidate {c['index']}: {'pass' if m.passed else 'fail'} score={m.score}",
-            data={"candidate": c["index"], **m.model_dump()},
+            data={"candidate": c["index"], **m.model_dump(),
+                  **({"item": c["work_item"]["id"], "commit": c["commit"],
+                      "generation": c["work_item"]["generation"], "files": c["changed"]}
+                     if c.get("work_item") else {})},
         )
         return {**c, "metrics": m.model_dump(), "score": m.score, "passed": m.passed}
 
@@ -432,7 +435,9 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             }
 
         m = _metric(state, "m_medium")
-        lenses = RED_LENSES[: max(1, settings.red_team_slots)]
+        available_lenses = (red_team.SOFTWARE_LENSES if manifest.name == self_review.PROJECT
+                            else RED_LENSES)
+        lenses = available_lenses[: max(1, settings.red_team_slots)]
         backends = [
             b.strip() for b in settings.red_team_backends.split(",") if b.strip()
         ] or ["deepseek"]
@@ -460,6 +465,8 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                     worktree=w.get("worktree", ""),
                     lens=lens,
                     backend=backend,
+                    goal=state.get("goal", ""),
+                    work_items=state.get("work_items", []),
                 )
                 await add_verdict(
                     run_id,
@@ -580,7 +587,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             role="verifier",
             kind="metric",
             message=f"full: {'pass' if m.passed else 'fail'} score={m.score}",
-            data=m.model_dump(),
+            data={**m.model_dump(), "commit": w.get("integrated_commit")},
         )
         return {"m_full": m.model_dump(), "status": "full_ok" if m.passed else "full_fail", "failure_stage": "full"}
 
@@ -618,9 +625,8 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         await handoff(run_id, "verify:full", "publish", "verified_candidate",
                       f"full score={(state.get('m_full') or {}).get('score')}")
         record = await publisher.publish(run_id, merged, manifest)
-        run = await get_run(run_id)
-        if run and record.get("commit"):
-            await update_run(run_id, cost={**run.cost, "published_ref": record["commit"]})
+        if record.get("commit"):
+            await self_review.record_publication(run_id, record)
         await end(nid, "publish", "publisher", "done", detail=str(record)[:5000])
         return {"status": "merged"}
 

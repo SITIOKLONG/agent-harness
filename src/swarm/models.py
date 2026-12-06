@@ -150,3 +150,42 @@ class ExternalOrder(Base):
     base: Mapped[str] = mapped_column(String(64))
     snapshot: Mapped[dict] = mapped_column(JSON)
     candidate: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class SelfReviewSchedule(Base):
+    __tablename__ = "self_review_schedules"
+
+    project: Mapped[str] = mapped_column(String(120), primary_key=True)
+    paused: Mapped[bool] = mapped_column(default=False)
+    next_due: Mapped[float] = mapped_column(Float)
+    active_key: Mapped[str | None] = mapped_column(String(128))
+    lease_until: Mapped[float | None] = mapped_column(Float)
+
+
+class SelfReviewRun(Base):
+    __tablename__ = "self_review_runs"
+
+    project: Mapped[str] = mapped_column(String(120), primary_key=True)
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    trigger: Mapped[str] = mapped_column(String(16))
+    source_run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id"))
+    generation: Mapped[int] = mapped_column(Integer, default=1)
+    approved_revision: Mapped[str | None] = mapped_column(String(64))
+    started_at: Mapped[float] = mapped_column(Float)
+    finished_at: Mapped[float | None] = mapped_column(Float)
+    outcome: Mapped[str] = mapped_column(String(20), default="running")
+    findings_seen: Mapped[int] = mapped_column(default=0)
+    findings_added: Mapped[int] = mapped_column(default=0)
+
+
+class SelfReviewFinding(Base):
+    __tablename__ = "self_review_findings"
+
+    project: Mapped[str] = mapped_column(String(120), primary_key=True)
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    review_key: Mapped[str] = mapped_column(String(128))
+    severity: Mapped[str] = mapped_column(String(16))
+    evidence: Mapped[str] = mapped_column(Text)
+    follow_up: Mapped[str] = mapped_column(Text)
+    task_id: Mapped[int] = mapped_column(ForeignKey("queue_tasks.id"), unique=True)
+    released: Mapped[bool] = mapped_column(default=False)

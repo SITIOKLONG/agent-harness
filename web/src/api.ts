@@ -1,4 +1,4 @@
-import type { AgentsData, Manifest, RsiCampaign, QueueTask, Run, RunDetail, Stats } from "./types";
+import type { AgentsData, Manifest, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
 import type { Ev } from "./types";
 import { isHandoff } from "./handoffs.ts";
 
@@ -56,6 +56,20 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ project, goal, parent_id: parentId || null }),
     }).then((r) => json<Run>(r)),
+  selfReview: () => fetch("/api/projects/agent-harness/self-review", { cache: "no-store" })
+    .then((r) => json<SelfReviewStatus>(r)),
+  pauseSelfReview: (paused: boolean) => fetch("/api/projects/agent-harness/self-review", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ paused }),
+  }).then((r) => json<SelfReviewStatus>(r)),
+  triageSelfReview: (id: number, release: boolean) => fetch(
+    `/api/projects/agent-harness/self-review/findings/${id}/triage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ release }),
+    },
+  ).then((r) => json<{ ok: boolean }>(r)),
   campaign: () => fetch("/api/rsi").then((r) => json<RsiCampaign | null>(r)),
   startCampaign: (goal: string, parentId?: string) => fetch("/api/rsi", {
     method: "POST",

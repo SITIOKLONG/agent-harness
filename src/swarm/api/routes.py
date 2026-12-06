@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sse_starlette.sse import EventSourceResponse
 
-from .. import rsi, task_queue
+from .. import rsi, self_review, task_queue
 from ..agents import pool
 from ..config import settings
 from ..db import Session
@@ -163,6 +163,36 @@ async def enqueue_task(project: str, body: NewTask):
 async def skip_task(project: str, task_id: int):
     try:
         await task_queue.advance(_queue_manifest(project), skip=task_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"ok": True}
+
+
+class ReviewPause(BaseModel):
+    paused: bool
+
+
+class FindingTriage(BaseModel):
+    release: bool
+
+
+@router.get("/projects/agent-harness/self-review")
+async def self_review_status():
+    _queue_manifest(self_review.PROJECT)
+    return await self_review.status()
+
+
+@router.post("/projects/agent-harness/self-review")
+async def self_review_pause(body: ReviewPause):
+    _queue_manifest(self_review.PROJECT)
+    return await self_review.set_paused(body.paused)
+
+
+@router.post("/projects/agent-harness/self-review/findings/{task_id}/triage")
+async def self_review_triage(task_id: int, body: FindingTriage):
+    try:
+        await task_queue.advance(_queue_manifest(self_review.PROJECT),
+                                 triage=(task_id, body.release))
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"ok": True}

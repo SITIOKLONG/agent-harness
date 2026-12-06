@@ -131,6 +131,29 @@ export type QueueTask = {
   id: number;
   goal: string;
   priority: number;
+  triage_required?: boolean;
   status: "pending" | "running" | "completed" | "blocked" | "skipped";
   run_id: string | null;
+};
+
+
+export type SelfReviewRun = {
+  trigger: "publish" | "interval";
+  approved_revision: string | null;
+  started_at: string;
+  finished_at: string | null;
+  outcome: string;
+  findings_seen: number;
+  findings_added: number;
+};
+
+export type SelfReviewStatus = {
+  paused: boolean;
+  active: SelfReviewRun | null;
+  last: SelfReviewRun | null;
+  next_due: string | null;
+  publish_pending: boolean;
+  interval_s: number;
+  timeout_s: number;
+  model_call_budget: number;
 };

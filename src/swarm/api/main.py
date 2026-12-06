@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hmac
 import logging
@@ -11,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import task_queue
+from .. import self_review, task_queue
 from ..config import settings
 from ..db import init_db
 from ..desk import recover_orphans
@@ -34,9 +35,14 @@ async def lifespan(app: FastAPI):
     await recover_agents()
     await init_checkpointer()
     await task_queue.recover()
+    reviewer = (asyncio.create_task(self_review.tick())
+                if (Path(settings.profiles_dir) / self_review.PROJECT).is_dir() else None)
     try:
         yield
     finally:
+        if reviewer is not None:
+            reviewer.cancel()
+            await asyncio.gather(reviewer, return_exceptions=True)
         await task_queue.shutdown()
         await close_checkpointer()
 

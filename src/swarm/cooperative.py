@@ -218,7 +218,7 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
                 candidate = await smoke({"worktree": wt.path, "index": index, "source": name,
                                          "slot": owner, "agent_id": agent_id,
                                          "summary": summary, "work_item": row,
-                                         "commit": commit}, 0)
+                                         "commit": commit, "changed": changed}, 0)
             except Exception as exc:
                 await board.change(item.id, generation, "release", failure=("failed", exc))
                 return
