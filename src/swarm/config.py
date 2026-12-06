@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     codex_bin: str = "codex"
     codex_home: str | None = None
     codex_extra_args: str = ""
+    builder_timeout_s: int = 300
 
     deepseek_base_url: str = "https://api.deepseek.com/v1"
     deepseek_api_key: str = ""

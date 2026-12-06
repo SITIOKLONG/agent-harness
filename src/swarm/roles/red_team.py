@@ -21,6 +21,9 @@ Block if ANY of these is true:
 - The diff is empty or unrelated to the goal.
 - The result is within noise and no seed/uncertainty information is provided.
 
+If PARENT SCORE is None, this is the baseline run: approve a real, relevant diff that passes,
+but say explicitly that no comparison exists yet.
+
 Approve only if the change is minimal, explainable, and the evidence is real.
 Be adversarial, specific, and cite the diff or metric you are attacking.
 """

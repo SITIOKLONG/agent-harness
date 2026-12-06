@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,12 +57,18 @@ async def build(
         (notes / f"attempt-{attempt}.md").write_text(
             f"# mock builder attempt {attempt}\n\ndelta={delta}\n", encoding="utf-8"
         )
-        target = Path(wt.path) / "reward.py"
-        if target.exists():
-            with target.open("a", encoding="utf-8") as fh:
-                fh.write(f"\n# builder attempt {attempt}: mock tweak\n")
+        model = Path(wt.path) / "model.py"
+        if model.exists():
+            text = model.read_text(encoding="utf-8")
+            text = re.sub(
+                r"^IMPROVEMENT\s*=\s*[0-9.]+\s*$",
+                f"IMPROVEMENT = {delta:.4f}",
+                text,
+                flags=re.MULTILINE,
+            )
+            model.write_text(text, encoding="utf-8")
         return BuildResult(
-            summary=f"mock builder: +{delta:.2f} simulated improvement",
+            summary=f"mock builder: IMPROVEMENT -> {delta:.2f} (real code delta)",
             backend="mock",
         )
 
@@ -105,7 +112,7 @@ async def build(
     )
     try:
         out, err = await asyncio.wait_for(
-            proc.communicate(), timeout=manifest.tier_timeout("smoke")
+            proc.communicate(), timeout=settings.builder_timeout_s
         )
     except TimeoutError:
         proc.kill()

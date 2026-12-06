@@ -1,0 +1,186 @@
+# How to use it
+
+## 1. Open the dashboard
+
+AGX (ZeroTier):
+
+```
+http://10.37.138.81:8000
+user: admin
+password: (the one in AGX ~/agent-harness/.env, DASHBOARD_PASSWORD)
+```
+
+The API and the built dashboard are the same service. Put Caddy in front if you want TLS.
+
+## 2. What you are looking at
+
+**Fleet (`/`)**
+
+| panel | meaning |
+|---|---|
+| Runs / Running / Merged / Blocked | counters for all projects |
+| Events today | structured events written to the DB |
+| Workers | 1 if the rl-ip GPU worker is reachable through the tunnel |
+| Fleet topology | the central verifier + the desks (strategy, builders, red team, publisher, prune) |
+| Message stream | live SSE feed; every row is a real event, replayable from the DB |
+| Projects | click a project to open it |
+| Recent runs | click a run id to inspect it |
+
+**Project (`/p/<name>`)**
+
+- Type a goal and press **start**. This creates a run and immediately starts the graph.
+- The left list is every run for that project. Click one to inspect it.
+
+**Run (`/r/<id>`)**
+
+- **Pipeline**: strategize → build#N → verify:smoke → (debug) → verify:medium → red team → verify:full → publish / prune.
+- **Metrics**: `score`, `passed`, per-metric values, and every hard constraint with ✓/✗.
+- **Red team**: the verdict, reasons, risks, confidence. A `block` prunes the branch.
+- **Steering**: write a sentence for the next strategy step (e.g. “don’t touch the friction term; focus on the landing”).
+- **Live events**: the full structured log; the same rows are in the `events` table.
+- **Diff**: exactly what the builder changed in the worktree.
+
+## 3. Reading a run
+
+- `merged` — verifier passed, red team approved, publisher wrote the artifacts.
+- `pruned` — the verifier failed, or the red team blocked it.
+- `blocked` — the builder touched a protected/denied file (the guard stopped it before metrics).
+- `failed` — the engine itself errored (check the event feed and the service log).
+- `waiting_approval` — only when `AUTO_APPROVE=false`; press **approve merge** or **reject**.
+
+A red-team block is not a bug. It means the claimed improvement was not supported by the diff,
+the metric did not beat the parent, or a hard constraint failed.
+
+## 4. Add a new project (no engine changes)
+
+A project supplies three files:
+
+```
+<project>/
+  .swarm/verify.sh      # the only judge
+  AGENTS.md             # invariants for the builder
+  .swarm/manifest.yaml  # optional; the profile in the harness is authoritative
+```
+
+### 4.1 `verify.sh`
+
+It receives the tier (`smoke|medium|full`) as `$1`, and must write a metrics JSON to
+`$SWARM_METRICS` (or print it as the last stdout line):
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+tier="${1:-smoke}"
+python3 .swarm/verify.py "$tier"
+```
+
+Environment provided by the harness:
+
+| variable | meaning |
+|---|---|
+| `SWARM_RUN_ID` | run id |
+| `SWARM_TIER` | tier |
+| `SWARM_ATTEMPT` | retry counter |
+| `SWARM_METRICS` | output path |
+| `SWARM_WORKTREE` | isolated checkout |
+| `SWARM_REPO` | original repo |
+
+### 4.2 Metrics contract
+
+```json
+{
+  "passed": true,
+  "score": 1.93,
+  "metrics": {"fz_rmse": 1.93, "walk_fz": 3.11},
+  "hard_constraints": [
+    {"name": "nan", "limit": 0, "observed": 0, "ok": true}
+  ],
+  "error": null
+}
+```
+
+- `passed` gates the graph.
+- `score` is the scalar the search optimizes (`min` or `max`).
+- A high score with a violated hard constraint is still a failure.
+
+### 4.3 Register the profile
+
+Create `profiles/<name>/manifest.yaml` in this repo:
+
+```yaml
+name: myproject
+enabled: true
+repo: /absolute/path/to/myproject   # or a path relative to this repo
+worktree: git                        # git (recommended) | copy
+backend: local                       # local | worker
+verify:
+  smoke: bash .swarm/verify.sh smoke
+  medium: bash .swarm/verify.sh medium
+  full: bash .swarm/verify.sh full
+allow:
+  - "src/model.py"
+  - "configs/**"
+deny:
+  - "src/hardware/**"
+  - "data/**"
+protected:
+  - ".swarm/**"
+  - "src/eval/**"
+tiers:
+  smoke: {timeout_s: 120}
+  medium: {timeout_s: 900}
+  full: {timeout_s: 3600}
+roles:
+  strategist: true
+  builder: true
+  red_team: true
+  publisher: true
+score: min
+invariants: |
+  - Never change the evaluation code or the data split.
+  - The held-out set is frozen.
+```
+
+Profiles are read per request; no restart is needed after adding one. Refresh the page and the
+new project appears in the nav.
+
+### 4.4 Make the evaluation honest
+
+1. **Tier it.** A fast smoke gate (<2 min) and an expensive full run. Measure the rank
+   correlation between smoke and medium before trusting pruning.
+2. **Hold something out.** Keep a secret held-out set that the dashboard does not show in
+   detail, otherwise the agent will overfit to the visible metric.
+3. **Measure noise.** Run the baseline with several seeds; a win smaller than the seed variance
+   is not a win.
+
+## 5. Where to change things
+
+| you want to change | edit |
+|---|---|
+| project rules / allow-deny / tiers | `profiles/<name>/manifest.yaml` |
+| what “better” means | the project's `.swarm/verify.sh` + metrics |
+| builder prompt / backend | `src/swarm/tools/coding.py`, `BUILDER_BACKEND`, `CODEX_BIN` |
+| graph order / retries / red-team gate | `src/swarm/graph.py` |
+| strategist / red-team prompt | `src/swarm/roles/*.py` |
+| dashboard | `web/src/` |
+| secrets / endpoints | AGX `~/agent-harness/.env`, then `sudo systemctl restart swarm-api` |
+| worker | rl-ip `~/agent-harness/run-worker.sh`, `.env.worker` |
+
+After changing Python code on AGX: `git pull && sudo systemctl restart swarm-api`.
+
+## 6. MUD example
+
+The MUD profile is `profiles/mud/manifest.yaml` (`enabled: false`). To turn it on:
+
+1. Put `verify.sh` in `/home/dataset/jacksit/mud/mud_ws/.swarm/` (template in
+   `profiles/mud/README.md`).
+2. Make the MUD repo a git repo (the profile uses `worktree: git`).
+3. Set `enabled: true`, then start a run from the dashboard.
+4. Run `smoke` first, compare with the baseline, then `medium`; only run `full` for finalists.
+
+## 7. Safety
+
+- The dashboard uses HTTP Basic auth; keep it on ZeroTier, not the public internet.
+- The worker runs a project's verifier as the worker user. Treat profiles as trusted code.
+- The guard stops the builder from touching `.swarm/`, eval code, data, and denied paths, but
+  the builder still runs shell commands inside the worktree. Use a dedicated machine/user.

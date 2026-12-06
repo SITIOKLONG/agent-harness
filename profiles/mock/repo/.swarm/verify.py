@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -27,12 +28,18 @@ def main() -> None:
     base = 1.90 + (h % 100) / 1000.0
 
     delta = 0.0
-    improvement = cwd / "notes" / "improvement.txt"
-    if improvement.exists():
-        try:
-            delta = float(improvement.read_text().strip())
-        except ValueError:
-            delta = 0.0
+    model_py = cwd / "model.py"
+    if model_py.exists():
+        match = re.search(r"^IMPROVEMENT\s*=\s*([0-9.]+)", model_py.read_text(), re.M)
+        if match:
+            delta = float(match.group(1))
+    else:
+        improvement = cwd / "notes" / "improvement.txt"
+        if improvement.exists():
+            try:
+                delta = float(improvement.read_text().strip())
+            except ValueError:
+                delta = 0.0
 
     score = round(base - delta, 4)
 
