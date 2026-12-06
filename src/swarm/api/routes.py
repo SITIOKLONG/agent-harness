@@ -138,12 +138,12 @@ async def resume_rsi(campaign_id: str):
 
 
 @router.get("/projects/{project}/evolution")
-async def evolution_history(project: str):
+async def evolution_history(project: str, run_id: str | None = None):
     try:
         load_manifest(project)
-    except ProfileError as exc:
+        return await evolution.history(project, run_id=run_id)
+    except (ProfileError, LookupError) as exc:
         raise HTTPException(404, str(exc)) from exc
-    return await evolution.history(project)
 
 
 @router.post("/projects/{project}/evolution/{policy_id}/rollback")

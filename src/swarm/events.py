@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from .db import Session
 from .models import EventRow
 from .schemas import Event, utcnow
@@ -33,22 +35,19 @@ class EventBus:
             data=data or {},
         )
         async with Session() as session:
-            row = EventRow(
-                run_id=ev.run_id,
-                ts=ev.ts,
-                node=ev.node,
-                role=ev.role,
-                kind=ev.kind,
-                message=ev.message,
-                data=ev.data,
-            )
-            session.add(row)
+            await self.record(session, ev)
             await session.commit()
-            await session.refresh(row)
-            ev.id = row.id
 
         self.broadcast(ev)
         return ev
+
+    @staticmethod
+    async def record(session: AsyncSession, ev: Event) -> None:
+        """Allow a durable event and the state change it describes to commit together."""
+        row = EventRow(**ev.model_dump(exclude={"id"}))
+        session.add(row)
+        await session.flush()
+        ev.id = row.id
 
     def broadcast(self, ev: Event) -> None:
         """Fan out an already committed event."""

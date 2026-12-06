@@ -173,12 +173,7 @@ async def _loop(
                 lead = await pool.acquire("lead", candidate_id, "lead:acceptance")
                 try:
                     assessment = await rsi_acceptance.evaluate(review_work, candidate_id)
-                    policies = await strategy.resolve_evidence(key, review_work["key"], candidate_id, assessment)
-                    for policy in policies:
-                        await bus.publish(candidate_id, role=policy["role"], node="evolution",
-                                          kind="decision",
-                                          message=f"{policy['role']} policy {policy['id']}: {policy['status']}",
-                                          data={"policy": policy})
+                    await strategy.resolve_evidence(key, review_work["key"], candidate_id, assessment)
                 finally:
                     await pool.release(lead)
                 if assessment.verdict == "unavailable" and (await campaign(key))["status"] == "running":
@@ -215,11 +210,7 @@ async def _loop(
             proof = await _gate_evidence(run_id, published)
             outcome = await strategy.finish(key, chosen["key"], run_id, published, proof)
             if not published and policy and policy["status"] == "trial" and outcome != "pending":
-                failed_trial = await evolution.close_failed_trial(PROJECT, policy["id"], run_id, proof["failed_gates"])
-                if failed_trial:
-                    await bus.publish(run_id, role="lead", node="evolution", kind="decision",
-                                      message=f"Lead trial {policy['id']} did not pass its canary",
-                                      data={"policy": failed_trial})
+                await evolution.close_failed_trial(PROJECT, policy["id"], run_id, proof["failed_gates"])
         if (await campaign(key) or {}).get("status") == "stopping":
             await _update(key, status="stopped", note="Stopped. Published branches are unchanged.")
     except Exception:

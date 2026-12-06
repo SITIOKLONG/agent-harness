@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import codex_llm, llm
 from .config import settings
 from .db import Session, lock_project
+from .events import bus
+from .schemas import Event, utcnow
 from .models import EvolutionAudit, EvolutionPolicy, EvolutionSample, Run
 
 RED_RULE = "require_focused_proof"
@@ -63,14 +65,25 @@ def _view(policy: EvolutionPolicy) -> dict:
     )}
 
 
-async def history(project: str, *, limit: int = 18) -> dict:
+def decision_event(run_id: str, policy: dict) -> Event:
+    return Event(run_id=run_id, node="evolution", role=policy["role"], kind="decision",
+                 message=f"{policy['role']} policy {policy['id']}: {policy['status']}", data={"policy": policy})
+
+
+async def history(project: str, *, limit: int = 18, run_id: str | None = None) -> dict:
     async with Session() as session:
-        policies = await session.scalars(select(EvolutionPolicy).where(
-            EvolutionPolicy.project == project
-        ).order_by(EvolutionPolicy.id.desc()).limit(limit))
-        samples = await session.scalars(select(EvolutionSample).where(
-            EvolutionSample.project == project
-        ).order_by(EvolutionSample.created_at.desc()).limit(limit))
+        policy_query = select(EvolutionPolicy).where(EvolutionPolicy.project == project)
+        sample_query = select(EvolutionSample).where(EvolutionSample.project == project)
+        if run_id:
+            run = await session.get(Run, run_id)
+            if not run or run.project != project:
+                raise LookupError("Run not found")
+            sample_query = sample_query.where(EvolutionSample.run_id == run_id)
+            sample = await session.scalar(sample_query)
+            scope = sample.scope if sample else run.cost.get("evolution_scope")
+            policy_query = policy_query.where(EvolutionPolicy.scope == scope)
+        policies = await session.scalars(policy_query.order_by(EvolutionPolicy.id.desc()).limit(limit))
+        samples = await session.scalars(sample_query.order_by(EvolutionSample.created_at.desc()).limit(limit))
         audit = await session.get(EvolutionAudit, project)
         return {"enabled": settings.rsi_policy_evolution,
                 "audit": {"checked_at": audit.checked_at.isoformat(), "checked_items": audit.checked_items,
@@ -182,9 +195,20 @@ async def rollback(project: str, policy_id: int) -> dict:
             raise LookupError("Policy not found")
         if policy.status not in {"promoted", "trial"}:
             raise ValueError("Policy is not in use")
+        evidence = policy.evidence
+        policy.evidence = {**evidence, "rollback": {"from": policy.status, "at": utcnow().isoformat()}}
         policy.status = "rolled_back"
+        anchor = (evidence.get("canary_run") or evidence.get("positive_canary") or evidence.get("discovered_on")
+                  or next(iter(evidence.get("incumbent_failures", [])), None))
+        run = await session.get(Run, anchor) if anchor else None
+        view = _view(policy)
+        event = decision_event(run.id, view) if run and run.project == project else None
+        if event:
+            await bus.record(session, event)
         await session.commit()
-        return _view(policy)
+        if event:
+            bus.broadcast(event)
+        return view
 
 
 async def close_failed_trial(project: str, policy_id: int, run_id: str, failed_gates: list[str]) -> dict | None:
@@ -203,8 +227,12 @@ async def close_failed_trial(project: str, policy_id: int, run_id: str, failed_g
         trial.status = "rejected"
         trial.evidence = {**trial.evidence, "canary_run": run_id, "canary_accepted": False,
                           "failed_gates": failed_gates[:12]}
+        view = _view(trial)
+        event = decision_event(run_id, view)
+        await bus.record(session, event)
         await session.commit()
-        return _view(trial)
+        bus.broadcast(event)
+        return view
 
 
 async def observe(

@@ -7,7 +7,8 @@ import pytest
 
 from swarm import evolution, evolution_audit, graph, rsi, rsi_strategy
 from swarm.db import Session, init_db, lock_project
-from swarm.models import RsiCampaign, RsiWork
+from sqlalchemy import select
+from swarm.models import EventRow, RsiCampaign, RsiWork
 from swarm.rsi_acceptance import Assessment
 from swarm.schemas import Manifest, RedVerdict, TaskSpec
 from swarm.store import create_run, get_run, update_run
@@ -159,7 +160,17 @@ async def test_real_git_runner_closes_two_learning_cycles(tmp_path, monkeypatch)
     foreign = await create_run("other", "other project", metadata={"evolution_scope": red_rule["scope"]})
     assert await evolution.red_guard(foreign.id, "other", []) is None
     assert await evolution.red_guard(foreign.id, PROJECT, []) is None
-    await evolution.rollback(PROJECT, red_rule["id"])
+    rolled_back = await evolution.rollback(PROJECT, red_rule["id"])
+    assert rolled_back["evidence"]["rollback"]["from"] == "promoted"
+    history = await evolution.history(PROJECT, run_id=two)
+    assert [s["run_id"] for s in history["samples"]] == [two]
+    assert sorted(p["id"] for p in history["policies"]) == sorted([red_rule["id"], trial_id])
+    with pytest.raises(LookupError):
+        await evolution.history("other", run_id=two)
+    async with Session() as session:
+        events = await session.scalars(select(EventRow).where(EventRow.run_id == canary,
+                                       EventRow.node == "evolution", EventRow.role == "red_team").order_by(EventRow.id))
+        assert [event.data["policy"]["status"] for event in events] == ["promoted", "rolled_back"]
     assert await evolution.red_guard(probe.id, PROJECT, []) is None
 
     check = await evolution_audit.audit_once()

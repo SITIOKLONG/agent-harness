@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import codex_llm, evolution, llm
 from .config import settings
+from .events import bus
 from .db import Session, lock_project
 from .models import RsiCampaign, RsiDecision, RsiRoadmap, RsiWork, Run, VerdictRow
 from .schemas import ProjectFinding
@@ -434,7 +435,12 @@ async def resolve_evidence(key: str, work: str, candidate_id: str, assessment) -
                 checks=list(row.evidence.get("verified_checks") or []), baseline_approved=baseline == "approve",
                 reason=assessment.reason, patch_digest=assessment.patch_digest, lead_trial=candidate.cost.get("lead_policy"),
             )
+        events = [evolution.decision_event(candidate_id, policy) for policy in policies]
+        for event in events:
+            await bus.record(session, event)
         await session.commit()
+        for event in events:
+            bus.broadcast(event)
         return policies
 
 
