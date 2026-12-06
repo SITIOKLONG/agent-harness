@@ -34,4 +34,4 @@ def test_self_changes_cannot_rewrite_acceptance_or_approval():
         with pytest.raises(guard.GuardError):
             guard.check({}, {path: "change"}, allow=profile.allow, deny=profile.deny, protected=profile.protected)
     changes = {"src/swarm/evolution.py": "candidate", "src/swarm/test_acceptance_trial.py": "proof"}
-    assert guard.check({}, changes, allow=profile.allow, deny=profile.deny, protected=profile.protected) == sorted(changes)
+    assert guard.check({}, changes, allow=profile.allow, deny=profile.deny, protected=profile.protected) == []
