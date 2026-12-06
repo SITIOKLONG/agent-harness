@@ -2,6 +2,34 @@ import type { PolicyEvolution, LibraryPage, AgentsData, Manifest, CampaignRoadma
 import type { DeploymentRequest, Deployments, Ev, FleetSnapshot } from "./types";
 import { isHandoff } from "./handoffs.ts";
 
+const activeRunStatuses = new Set(["running", "queued", "waiting_approval"]);
+
+function runUpdatedAt(value: string): number {
+  // The database can serialize UTC timestamps without an offset.
+  const utc = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`;
+  // Date.parse keeps milliseconds, but database timestamps can include microseconds.
+  const subMillisecond = /:\d{2}\.\d{3}(\d+)(?:Z|[+-]\d{2}:?\d{2})$/i.exec(utc)?.[1];
+  return Date.parse(utc) + (subMillisecond ? Number(`0.${subMillisecond}`) : 0);
+}
+
+function projectFeedRuns(project: string, runs: Run[]): Run[] {
+  const active: Run[] = [];
+  const terminal: { run: Run; updatedAt: number }[] = [];
+  for (const run of runs) {
+    if (run.project !== project) continue;
+    if (activeRunStatuses.has(run.status)) active.push(run);
+    else {
+      const updatedAt = runUpdatedAt(run.updated_at);
+      terminal.push({ run, updatedAt: Number.isNaN(updatedAt) ? -Infinity : updatedAt });
+    }
+  }
+  terminal.sort((a, b) => {
+    if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
+    return a.run.id < b.run.id ? -1 : a.run.id > b.run.id ? 1 : 0;
+  });
+  return [...active, ...terminal.slice(0, 3).map(({ run }) => run)];
+}
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(await res.text());
   return (await res.json()) as T;
@@ -68,20 +96,23 @@ export const api = {
     fetch(`/api/projects/${encodeURIComponent(project)}/queue/${id}/skip`, { method: "POST" })
       .then((r) => json<{ ok: boolean }>(r)),
   handoffs: (id: string) => fetch(`/api/runs/${id}/handoffs`).then((r) => json<Ev[]>(r)),
-  /** Project-scoped handoffs, fetched only through runs with this exact project id. */
+  /** Project feed handoffs from active and recent terminal runs. */
   projectHandoffs: async (project: string) => {
-    return (await scopedHandoffs(project)).events;
+    const runs = projectFeedRuns(project, await api.lineage(project));
+    return (await scopedHandoffs(project, runs)).events;
   },
-  /** Project-scoped event history used together with the live SSE stream. */
+  /** Project feed events used together with the live SSE stream. */
   projectEvents: async (project: string, perRun = 120) => {
-    const runs = await api.lineage(project);
-    const batches = await Promise.all(runs.map((run) => api.events(run.id, perRun)));
+    const runs = projectFeedRuns(project, await api.lineage(project));
+    const batches = await Promise.all(runs.map(async (run) =>
+      (await api.events(run.id, perRun)).filter((event) => event.run_id === run.id),
+    ));
     return batches.flat().sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
   },
   /** Fleet portfolio data: keep each project's handoffs in its own bucket. */
   allProjectHandoffs: (projects: string[]) =>
     Promise.all(
-      projects.map(scopedHandoffs),
+      projects.map((project) => scopedHandoffs(project)),
     ),
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunDetail>(r)),
   projectAgents: (name: string) => fetch(`/api/projects/${encodeURIComponent(name)}/agents`).then((r) => json<AgentsData>(r)),
@@ -142,8 +173,8 @@ export const api = {
     }).then((r) => json<{ status: string }>(r)),
 };
 
-async function scopedHandoffs(project: string) {
-  const runs = await api.lineage(project);
+async function scopedHandoffs(project: string, selectedRuns?: Run[]) {
+  const runs = selectedRuns ?? await api.lineage(project);
   const batches = await Promise.all(
     runs.map(async (run) => ({ run, events: await api.handoffs(run.id) })),
   );
