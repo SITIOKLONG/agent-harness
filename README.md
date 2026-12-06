@@ -33,6 +33,9 @@ the engine.
 
 ## Quick start (local)
 
+Operating manual (dashboard tour, adding a project, where to change things):
+[`docs/USAGE.md`](docs/USAGE.md).
+
 ```bash
 uv venv --python 3.12
 uv pip install -e ".[dev]"
