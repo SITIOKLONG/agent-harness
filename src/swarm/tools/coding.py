@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import shlex
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from ..config import Settings, settings
 from ..schemas import Manifest, TaskSpec
+from .process import communicate
 from .worktree import Worktree
 
 
@@ -19,9 +21,31 @@ class BuildResult:
     stdout: str = ""
 
 
+class BuilderUnavailable(RuntimeError):
+    """A timeout, tool startup failure, or unsuccessful model subprocess."""
+
+
+async def _communicate(proc, backend: str, timeout: float, input_data: bytes | None = None):
+    try:
+        return await communicate(proc, timeout, input_data)
+    except TimeoutError as exc:
+        raise BuilderUnavailable(f"{backend} builder timed out after {timeout:g}s") from exc
+
+
+async def _spawn(backend: str, args: list[str], **options) -> asyncio.subprocess.Process:
+    try:
+        return await asyncio.create_subprocess_exec(
+            *args, start_new_session=True, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, **options,
+        )
+    except OSError as exc:
+        raise BuilderUnavailable(f"{backend} could not start: {exc}") from exc
+
+
 def _builder_env() -> dict[str, str]:
     # Model subprocesses are builders, not nested harness control planes.
     control = {name.upper() for name in Settings.model_fields} - {"DEEPSEEK_API_KEY"}
+    control.update({"CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "CODEX_PERMISSION_PROFILE"})
     return {key: value for key, value in os.environ.items()
             if key.upper() not in control and not key.startswith("SWARM_")}
 
@@ -29,6 +53,29 @@ def _builder_env() -> dict[str, str]:
 def _backends() -> list[str]:
     items = [b.strip() for b in settings.builder_backends.split(",") if b.strip()]
     return items or [settings.builder_backend]
+
+
+def _reported_failure(stdout: str, backend: str) -> str | None:
+    """Do not treat a provider's terminal error event as a successful CLI run."""
+    terminal = None
+    failed, finished = (
+        ({"turn.failed"}, {"turn.completed"}) if backend == "codex" else ({"error"}, {"step_finish"})
+    )
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if not isinstance(kind, str):
+            continue
+        if kind in failed:
+            terminal = f"{backend} reported a terminal {kind} event"
+        elif kind in finished:
+            terminal = None
+    return terminal
 
 
 def _prompt(manifest: Manifest, spec: TaskSpec, error: str | None, variant: int) -> str:
@@ -44,6 +91,7 @@ HINTS: {"; ".join(spec.hints) or "(none)"}
 HARD RULES:
 {rules}
 - You may only modify: {allow}
+- Leave changes in the worktree. Do not commit or change Git branches.
 - Never modify the verifier, evaluation code, protected files, or data.
 - Make the smallest change that could improve the score.
 - Do not run long training or full evaluations. A smoke check is enough.
@@ -85,10 +133,13 @@ async def _codex(
     out_dir = Path(settings.runs_dir).resolve() / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     last = out_dir / f"last-{attempt}-{variant}.txt"
+    last.unlink(missing_ok=True)
     prompt = _prompt(manifest, spec, error, variant)
 
     args = [
         settings.codex_bin,
+        "-a",
+        "never",
         "exec",
         "--ephemeral",
         "--skip-git-repo-check",
@@ -99,7 +150,7 @@ async def _codex(
         "-o",
         str(last),
         "--json",
-        prompt,
+        "-",
     ]
     if settings.codex_extra_args:
         args[1:1] = shlex.split(settings.codex_extra_args)
@@ -108,26 +159,21 @@ async def _codex(
     if settings.codex_home:
         env["CODEX_HOME"] = settings.codex_home
 
-    proc = await asyncio.create_subprocess_exec(
-        *args,
+    proc = await _spawn(
+        "codex", args,
         cwd=wt.path,
         env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        stdin=asyncio.subprocess.PIPE,
     )
-    try:
-        out, err = await asyncio.wait_for(
-            proc.communicate(), timeout=settings.builder_timeout_s
-        )
-    except TimeoutError:
-        proc.kill()
-        return BuildResult(summary="codex builder timed out", backend="codex")
+    out, err = await _communicate(proc, "codex", settings.builder_timeout_s, prompt.encode())
 
     stdout = out.decode(errors="replace")
     stderr = err.decode(errors="replace")
     summary = last.read_text(errors="replace") if last.exists() else stdout[-4000:]
-    if proc.returncode != 0 and not summary:
-        summary = f"codex failed ({proc.returncode}): {stderr[-2000:]}"
+    if proc.returncode != 0:
+        raise BuilderUnavailable(f"codex failed ({proc.returncode}): {stderr[-900:] or stdout[-900:]}")
+    if failure := _reported_failure(stdout, "codex"):
+        raise BuilderUnavailable(failure)
     return BuildResult(summary=summary[-8000:], backend="codex", stdout=stdout[-4000:])
 
 
@@ -148,38 +194,30 @@ async def _opencode(
     env = _builder_env()
     env.setdefault("HOME", os.path.expanduser("~"))
 
+    deadline = asyncio.get_running_loop().time() + settings.builder_timeout_s
     for extra in (["--standalone"], []):
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise BuilderUnavailable("opencode exhausted the total builder budget")
         args = [base[0], *extra, *base[1:]]
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            cwd=wt.path,
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        proc = await _spawn(
+            "opencode", args, cwd=wt.path, env=env, stdin=asyncio.subprocess.DEVNULL,
         )
-        try:
-            out, err = await asyncio.wait_for(
-                proc.communicate(), timeout=settings.builder_timeout_s
-            )
-        except TimeoutError:
-            proc.kill()
-            return BuildResult(summary="opencode builder timed out", backend="opencode")
+        out, err = await _communicate(proc, "opencode", remaining)
         stdout = out.decode(errors="replace")
         stderr = err.decode(errors="replace")
         if proc.returncode == 0:
-            return BuildResult(
-                summary=stdout[-6000:] or "opencode builder finished",
-                backend="opencode",
-                stdout=stdout[-4000:],
-            )
-        if extra and proc.returncode != 0:
-            continue
-        return BuildResult(
-            summary=f"opencode failed ({proc.returncode}): {stderr[-3000:]}",
-            backend="opencode",
-            stdout=stdout[-4000:],
-        )
-    return BuildResult(summary="opencode builder failed", backend="opencode")
+            if failure := _reported_failure(stdout, "opencode"):
+                raise BuilderUnavailable(failure)
+            return BuildResult(summary=stdout[-6000:] or "opencode builder finished",
+                               backend="opencode", stdout=stdout[-4000:])
+        diagnostic = (stderr or stdout)[-1400:]
+        unsupported = re.search(r"(?:unknown|unrecognized) (?:option|argument)[^\n]*standalone",
+                                diagnostic, re.IGNORECASE)
+        if extra and unsupported:
+            continue  # Compatibility fallback only, not another full attempt after an outage.
+        raise BuilderUnavailable(f"opencode failed ({proc.returncode}): {diagnostic}")
+    raise BuilderUnavailable("opencode builder failed")
 
 
 async def build(
@@ -191,15 +229,14 @@ async def build(
     attempt: int,
     variant: int = 0,
 ) -> BuildResult:
-    if settings.builder_backend == "mock":
-        return _mock(wt, attempt, variant)
-
     backends = _backends()
     backend = backends[variant % len(backends)]
     if backend == "mock":
+        if manifest.paired_benchmark:
+            raise BuilderUnavailable("A research benchmark requires a real builder, not mock")
         return _mock(wt, attempt, variant)
     if backend == "codex":
         return await _codex(manifest, wt, spec, error, run_id, attempt, variant)
     if backend in {"opencode", "deepseek"}:
         return await _opencode(manifest, wt, spec, error, run_id, attempt, variant)
-    raise ValueError(f"unknown builder backend: {backend}")
+    raise BuilderUnavailable(f"unknown builder backend: {backend}")

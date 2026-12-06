@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from swarm import cooperative, desk
+from swarm.agents import AgentPool
+from swarm.config import settings
 from swarm.db import init_db
 from swarm.schemas import CooperativePlan, Manifest, WorkItem
 from swarm.store import create_run
@@ -15,7 +17,9 @@ from swarm.store import create_run
 @pytest.mark.asyncio
 async def test_ready_work_across_projects(tmp_path, monkeypatch):
     await asyncio.wait_for(init_db(), timeout=10)
-    pool = cooperative.pool
+    monkeypatch.setattr(settings, "builder_slots", 2)
+    pool = AgentPool()
+    monkeypatch.setattr(cooperative, "pool", pool)
     assert pool.capacities()["builder"] == 2
     a1_started, release_a1 = asyncio.Event(), asyncio.Event()
     requests = []

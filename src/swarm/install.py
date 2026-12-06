@@ -95,6 +95,7 @@ def bootstrap(project: Path, upstream: str, port: int) -> Path:
     }, indent=2) + "\n")
     values = {
         "INSTANCE_ID": uuid.uuid4().hex,
+        "RSI_PROJECT": "project",
         "HOST": "127.0.0.1",
         "PORT": str(port),
         "DATABASE_URL": f"sqlite+aiosqlite:///./{INSTALL_DIR}/swarm.db",

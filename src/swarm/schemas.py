@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 def utcnow() -> datetime:
@@ -12,6 +12,18 @@ def utcnow() -> datetime:
 
 class Tier(BaseModel):
     timeout_s: int = 120
+
+
+class PairedBenchmark(BaseModel):
+    benchmark_id: str = Field(min_length=1, max_length=120)
+    seeds: list[int] = Field(min_length=3, max_length=24)
+    min_improvement: float = Field(gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def check_seeds(self):
+        if len(set(self.seeds)) != len(self.seeds):
+            raise ValueError("Benchmark seeds must be distinct")
+        return self
 
 
 class Manifest(BaseModel):
@@ -23,6 +35,7 @@ class Manifest(BaseModel):
     repo: str | None = None
     worktree: Literal["copy", "git"] = "copy"
     backend: Literal["local", "worker"] = "local"
+    worker_url: str = ""
     verify: dict[str, str] = Field(default_factory=dict)
     allow: list[str] = Field(default_factory=list)
     deny: list[str] = Field(default_factory=list)
@@ -30,11 +43,18 @@ class Manifest(BaseModel):
     tiers: dict[str, Tier] = Field(default_factory=dict)
     roles: dict[str, bool] = Field(default_factory=dict)
     score: Literal["min", "max"] = "min"
+    paired_benchmark: PairedBenchmark | None = None
     invariants: str = ""
     backtrack_limit: int = Field(default=0, ge=0, le=10)
     second_strategist: bool = False
     builder_mode: Literal["competitive", "cooperative"] = "competitive"
     external_workers: bool = False
+
+    @model_validator(mode="after")
+    def check_paired_mode(self):
+        if self.paired_benchmark and (self.worktree != "git" or not {"medium", "full"} <= set(self.verify)):
+            raise ValueError("Paired benchmarking requires pinned Git worktrees and medium/full verifiers")
+        return self
 
     def tier_timeout(self, tier: str) -> int:
         t = self.tiers.get(tier)
@@ -58,10 +78,13 @@ class Metrics(BaseModel):
     tier: str = "smoke"
     passed: bool = False
     score: float | None = None
+    benchmark_id: str | None = None
+    seed_scores: dict[int, float] = Field(default_factory=dict)
     metrics: dict[str, float] = Field(default_factory=dict)
     hard_constraints: list[HardConstraint] = Field(default_factory=list)
     cost: dict[str, float] = Field(default_factory=dict)
     artifacts: list[str] = Field(default_factory=list)
+    verified_checks: list[str] = Field(default_factory=list)
     error: str | None = None
 
     def worse_than(self, other: Metrics | None, score_dir: str = "min") -> bool:

@@ -17,7 +17,7 @@ from .desk import LEASE_SECONDS
 from .models import QueueTask, Run, SelfReviewFinding, SelfReviewRun, SelfReviewSchedule
 from .self_review_checks import Finding, inspect
 
-PROJECT = "agent-harness"
+PROJECT = settings.rsi_project
 PUBLISH_MARKER = "self_review_revision"
 MODEL_CALL_BUDGET = 0
 log = logging.getLogger(__name__)

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import self_review, task_queue
 from ..config import settings
+from ..evolution_audit import watch as watch_evolution
 from ..db import init_db
 from ..desk import recover_orphans
 from ..graph import close_checkpointer, init_checkpointer
@@ -35,14 +36,20 @@ async def lifespan(app: FastAPI):
     await recover_agents()
     await init_checkpointer()
     await task_queue.recover()
-    reviewer = (asyncio.create_task(self_review.tick())
-                if (Path(settings.profiles_dir) / self_review.PROJECT).is_dir() else None)
+    configured = (Path(settings.profiles_dir) / self_review.PROJECT).is_dir()
+    watchers = [
+        asyncio.create_task(task)
+        for task in (
+            self_review.tick() if configured else None,
+            watch_evolution() if configured and settings.rsi_policy_evolution else None,
+        ) if task is not None
+    ]
     try:
         yield
     finally:
-        if reviewer is not None:
-            reviewer.cancel()
-            await asyncio.gather(reviewer, return_exceptions=True)
+        for watcher in watchers:
+            watcher.cancel()
+        await asyncio.gather(*watchers, return_exceptions=True)
         await task_queue.shutdown()
         await close_checkpointer()
 

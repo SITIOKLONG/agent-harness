@@ -17,8 +17,12 @@ verify:
     "$SWARM_REPO/.venv/bin/python" -m pytest -q &&
     echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'
   full: >-
+    set -- tests;
+    for check in src/swarm/test_acceptance_*.py; do
+      if [ -f "$check" ]; then set -- "$@" "$check"; fi;
+    done;
     env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=src
-    "$SWARM_REPO/.venv/bin/python" -m pytest -q &&
+    "$SWARM_REPO/.venv/bin/python" -m pytest -q --junitxml "$SWARM_JUNIT_XML" "$@" &&
     (cd web && env -i PATH="$PATH" HOME="$HOME" npm ci --no-audit --no-fund &&
     env -i PATH="$PATH" HOME="$HOME" npm run build) &&
     echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'

@@ -18,6 +18,7 @@ export type Manifest = {
   roles: Record<string, boolean>;
   tiers: string[];
   backtrack_limit: number;
+  rsi_enabled?: boolean;
 };
 
 export type Run = {
@@ -204,3 +205,26 @@ export interface LibraryPage {
   }[];
   next_offset: number | null;
 }
+
+export type PolicyEvolution = {
+  enabled: boolean;
+  audit: { checked_at: string; checked_items: number; findings: { key: string; reason: string }[] } | null;
+  policies: {
+    id: number;
+    role: string;
+    scope: string;
+    rule: string;
+    status: string;
+    evidence: {
+      discovered_on?: string;
+      held_out?: string[];
+      baseline_misses?: number;
+      candidate_misses?: number;
+      false_blocks?: number;
+      incumbent_failures?: string[];
+      canary_run?: string;
+      canary_accepted?: boolean;
+    };
+  }[];
+  samples: { run_id: string; scope: string; outcome: string; reason: string; focused: boolean }[];
+};

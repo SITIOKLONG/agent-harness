@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import update
 
-from . import cooperative, desk, rsi_strategy, self_review
+from . import benchmark, cooperative, desk, rsi_strategy, self_review
 from .agents import pool
 from .config import settings
 from .db import Session
@@ -34,6 +34,7 @@ from .tools import coding, guard, verify, worktree
 log = logging.getLogger(__name__)
 
 _saver = None
+_saver_key: tuple[str, str] | None = None
 _exit = AsyncExitStack()
 
 # Five adversarial lenses; the first N are used for N red-team slots.
@@ -47,9 +48,14 @@ RED_LENSES = [
 
 
 async def init_checkpointer():
-    global _saver
-    if _saver is not None:
+    global _saver, _saver_key
+    key = (settings.checkpointer, settings.checkpointer_url)
+    if _saver is not None and _saver_key == key:
         return _saver
+    if _saver is not None:
+        await close_checkpointer()
+    if settings.checkpointer not in {"memory", "sqlite", "postgres"}:
+        raise ValueError("Unsupported checkpointer; choose memory, sqlite or postgres")
     try:
         if settings.checkpointer == "sqlite":
             from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -63,18 +69,23 @@ async def init_checkpointer():
             _saver = await _exit.enter_async_context(cm)
             await _saver.setup()
     except Exception as exc:
-        log.warning("checkpointer init failed, using memory: %s", exc)
+        await _exit.aclose()
         _saver = None
+        raise RuntimeError(f"Configured {settings.checkpointer} checkpointer could not start") from exc
 
     if _saver is None:
         from langgraph.checkpoint.memory import MemorySaver
 
         _saver = MemorySaver()
+    _saver_key = key
     return _saver
 
 
 async def close_checkpointer() -> None:
+    global _saver, _saver_key
     await _exit.aclose()
+    _saver = None
+    _saver_key = None
 
 
 def _metric(state: dict, key: str) -> Metrics:
@@ -84,6 +95,8 @@ def _metric(state: dict, key: str) -> Metrics:
 def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
     saver = _saver
     if saver is None:
+        if settings.checkpointer != "memory":
+            raise RuntimeError("Configured persistent checkpointer was not initialized")
         from langgraph.checkpoint.memory import MemorySaver
 
         saver = MemorySaver()
@@ -164,6 +177,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             name = f"build#{attempt}.{i}"
             slot = await pool.acquire("builder", run_id, name)
             nid = ""
+            wt = None
             outcome = "failed"
             try:
                 wt = await worktree.create(
@@ -190,8 +204,14 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                     deny=manifest.deny,
                     protected=manifest.protected,
                 )
+                if wt.base_ref and await worktree.resolve_commit(wt.path) != wt.base_ref:
+                    raise guard.GuardError("Builder changed HEAD instead of submitting worktree changes")
                 diff = await worktree.diff(wt)
                 changed = await worktree.changed_files(wt)
+                guard.check({}, dict.fromkeys(changed, "changed"),
+                            allow=manifest.allow, deny=manifest.deny, protected=manifest.protected)
+                if not changed or not diff.strip():
+                    raise ValueError("Builder produced no substantive candidate")
                 await end(nid, name, "builder", "done", diff=diff, detail=result.summary)
                 await emit(
                     node=name,
@@ -246,11 +266,16 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                     "index": i,
                     "worktree": "",
                     "error": str(exc),
+                    "infrastructure": isinstance(exc, (coding.BuilderUnavailable, OSError)),
                     "slot": slot.name,
                     "node_id": nid,
                 }
             finally:
-                await pool.release(slot, outcome)
+                try:
+                    if wt and outcome != "done":
+                        await worktree.remove(wt)
+                finally:
+                    await pool.release(slot, outcome)
 
         candidates = await asyncio.gather(*(one(i) for i in range(n)))
         ok = [c for c in candidates if not c.get("error")]
@@ -259,12 +284,19 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                        message="blocked: all builder candidates failed")
         return {
             "candidates": list(candidates),
-            "status": "built" if ok else "blocked",
-            "error": None if ok else "all builder candidates failed",
+            "status": ("built" if ok else "blocked" if all(c.get("blocked") for c in candidates)
+                       else "builder_unavailable" if all(c.get("infrastructure") for c in candidates)
+                       else "build_failed"),
+            "failure_stage": "build",
+            "error": None if ok else "; ".join(str(c.get("error") or "builder failed") for c in candidates)[:1000],
         }
 
     def route_build(state: SwarmState) -> str:
-        return "end" if state.get("status") == "blocked" else "verify"
+        if state.get("status") == "built":
+            return "verify"
+        if state.get("status") == "build_failed" and state.get("attempt", 0) < settings.max_attempts:
+            return "retry"
+        return "end"
 
     async def run_gate(tier: str, path: str, attempt: int, *, candidate=None, commit=None):
         if commit and not await cooperative.matches_commit(path, commit):
@@ -381,6 +413,11 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         return result
 
     async def debug(state: SwarmState):
+        winner_path = (state.get("winner") or {}).get("worktree")
+        if winner_path:
+            await worktree.remove(worktree.Worktree(
+                path=winner_path, repo=manifest.repo or "", mode=manifest.worktree
+            ))
         attempt = state.get("attempt", 0) + 1
         await emit(
             node="debug",
@@ -390,6 +427,31 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             data={"error": (state.get("error") or "")[:1000]},
         )
         return {"attempt": attempt, "winner": {}, "candidates": []}
+
+    async def paired_check(state: SwarmState, tier: str, m: Metrics) -> tuple[Metrics, dict, Metrics | None]:
+        if not manifest.paired_benchmark or not m.passed:
+            return m, {}, None
+        base = state.get("base_ref")
+        if not base:
+            return m.model_copy(update={"passed": False, "error": "No pinned Git parent for comparison"}), {}, None
+        name = f"baseline:{tier}"
+        nid = await begin(name, "verifier")
+        wt = None
+        try:
+            wt = await worktree.create(manifest, run_id, suffix=f"-baseline-{tier}-{state.get('attempt', 0)}", base_ref=base)
+            reference = await verify.run(manifest, tier, run_id, wt.path, state.get("attempt", 0), role="parent")
+            result, error = benchmark.compare(manifest, reference, m)
+            await end(nid, name, "verifier", "done" if reference.passed else "failed",
+                      metrics=reference.model_dump(), score=reference.score, detail=reference.error or "")
+            await emit(node=name, role="verifier", kind="comparison", message=error or "Paired improvement passed",
+                       data={"base_ref": base, **result})
+            return m.model_copy(update={"passed": not error, "error": error}), result, reference
+        except Exception as exc:
+            await end(nid, name, "verifier", "failed", detail=str(exc)[:1000])
+            return m.model_copy(update={"passed": False, "error": "Parent benchmark could not run"}), {}, None
+        finally:
+            if wt:
+                await worktree.remove(wt)
 
     async def verify_medium(state: SwarmState):
         w = state.get("winner") or {}
@@ -401,6 +463,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                       w["summary"] if w.get("integrated_commit") else f"smoke score={w.get('score')}")
         m = await run_gate("medium", w["worktree"], state.get("attempt", 0),
                            commit=w.get("integrated_commit"))
+        m, comparison, parent_metric = await paired_check(state, "medium", m)
         await end(
             nid,
             "verify:medium",
@@ -417,10 +480,16 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             message=f"medium: {'pass' if m.passed else 'fail'} score={m.score}",
             data={**m.model_dump(), "commit": w.get("integrated_commit")},
         )
-        return {"m_medium": m.model_dump(), "status": "medium_ok" if m.passed else "medium_fail", "failure_stage": "medium"}
+        return {"m_medium": m.model_dump(), "parent_medium": parent_metric.model_dump() if parent_metric else {},
+                "benchmark_medium": comparison, "error": m.error,
+                "status": "medium_ok" if m.passed else "medium_fail", "failure_stage": "medium"}
 
     def route_medium(state: SwarmState) -> str:
-        return "red" if _metric(state, "m_medium").passed else "giveup"
+        if _metric(state, "m_medium").passed:
+            return "red"
+        if state.get("benchmark_medium") and state.get("attempt", 0) < settings.max_attempts:
+            return "retry"
+        return "giveup"
 
     async def red_team_node(state: SwarmState):
         w = state.get("winner") or {}
@@ -468,7 +537,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                     manifest,
                     w.get("diff", ""),
                     m,
-                    parent_score=None,
+                    parent_score=(state.get("parent_medium") or {}).get("score"),
                     worktree=w.get("worktree", ""),
                     lens=lens,
                     backend=backend,
@@ -516,7 +585,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                     data={"lens": label, "slot": slot.name},
                 )
                 return {
-                    "decision": "block",
+                    "decision": "unavailable",
                     "reasons": [f"{label}: reviewer failed: {exc}"],
                     "risks": [],
                     "confidence": 0.5,
@@ -530,6 +599,12 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         verdicts = await asyncio.gather(*(one(j, lens) for j, lens in enumerate(lenses)))
         await rsi_strategy.record_red_findings(run_id, verdicts)
         blocks = sum(1 for v in verdicts if v.get("decision") == "block")
+        unavailable = sum(1 for v in verdicts if v.get("decision") == "unavailable")
+        if unavailable:
+            reason = f"{unavailable}/{len(verdicts)} required red-team reviewers were unavailable"
+            await emit(node="red_team", role="red_team", kind="error", message=reason)
+            return {"red_verdicts": verdicts, "status": "review_unavailable",
+                    "failure_stage": "review infrastructure", "error": reason}
         if settings.red_team_policy == "any":
             blocked = blocks > 0
         else:
@@ -570,7 +645,13 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             "failure_stage": "red-team review",
         }
 
+    async def review_failure(state: SwarmState):
+        await prune(state)
+        return {"status": "review_unavailable"}
+
     def route_red(state: SwarmState) -> str:
+        if state.get("status") == "review_unavailable":
+            return "unavailable"
         return "full" if (state.get("red") or {}).get("decision") == "approve" else "giveup"
 
     async def verify_full(state: SwarmState):
@@ -581,6 +662,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         await handoff(run_id, "red_team", "verify:full", "review_gate", "approved")
         m = await run_gate("full", w["worktree"], state.get("attempt", 0),
                            commit=w.get("integrated_commit"))
+        m, comparison, _ = await paired_check(state, "full", m)
         await end(
             nid,
             "verify:full",
@@ -597,16 +679,34 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             message=f"full: {'pass' if m.passed else 'fail'} score={m.score}",
             data={**m.model_dump(), "commit": w.get("integrated_commit")},
         )
-        return {"m_full": m.model_dump(), "status": "full_ok" if m.passed else "full_fail", "failure_stage": "full"}
+        return {"m_full": m.model_dump(), "benchmark_full": comparison, "error": m.error,
+                "status": "full_ok" if m.passed else "full_fail", "failure_stage": "full"}
 
     def route_full(state: SwarmState) -> str:
-        return "publish" if _metric(state, "m_full").passed else "giveup"
+        if _metric(state, "m_full").passed:
+            return "publish"
+        if state.get("benchmark_full") and state.get("attempt", 0) < settings.max_attempts:
+            return "retry"
+        return "giveup"
 
     def route_publish(state: SwarmState) -> str:
-        return "writer" if state.get("status") == "merged" else "end"
+        status = state.get("status")
+        if status == "learned_evidence_block":
+            return "prune"
+        return "writer" if status == "merged" else "end"
 
     async def publish_node(state: SwarmState):
         w = state.get("winner") or {}
+        from .evolution import red_guard
+
+        full = _metric(state, "m_full")
+        policy = await red_guard(run_id, manifest.name, full.verified_checks)
+        if policy:
+            reason = "Learned Red team check: no focused acceptance case executed for this milestone."
+            await emit(node="evolution", role="red_team", kind="decision", message=reason,
+                       data={"policy": policy, "stage": "before_publication"})
+            return {"status": "learned_evidence_block", "failure_stage": "learned evidence check", "error": reason}
+
         if not settings.auto_approve:
             decision = interrupt(
                 {
@@ -699,6 +799,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
     g.add_node("publish", publish_node)
     g.add_node("writer", write_report_node)
     g.add_node("prune", prune)
+    g.add_node("review_failure", review_failure)
 
     g.add_edge(START, "strategize")
     if manifest.builder_mode == "cooperative":
@@ -709,7 +810,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         )
     else:
         g.add_edge("strategize", "build")
-    g.add_conditional_edges("build", route_build, {"verify": "verify_smoke", "end": END})
+    g.add_conditional_edges("build", route_build, {"verify": "verify_smoke", "retry": "debug", "end": END})
     g.add_conditional_edges(
         "verify_smoke",
         route_smoke,
@@ -717,16 +818,17 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
     )
     g.add_edge("debug", "build")
     g.add_conditional_edges(
-        "verify_medium", route_medium, {"red": "red_team", "giveup": "prune"}
+        "verify_medium", route_medium, {"red": "red_team", "giveup": "prune", "retry": "debug"}
     )
     g.add_conditional_edges(
-        "red_team", route_red, {"full": "verify_full", "giveup": "prune"}
+        "red_team", route_red, {"full": "verify_full", "giveup": "prune", "unavailable": "review_failure"}
     )
     g.add_conditional_edges(
-        "verify_full", route_full, {"publish": "publish", "giveup": "prune"}
+        "verify_full", route_full, {"publish": "publish", "giveup": "prune", "retry": "debug"}
     )
-    g.add_conditional_edges("publish", route_publish, {"writer": "writer", "end": END})
+    g.add_conditional_edges("publish", route_publish, {"writer": "writer", "prune": "prune", "end": END})
     g.add_edge("writer", END)
+    g.add_edge("review_failure", END)
     g.add_edge("prune", END)
 
     return g.compile(checkpointer=saver)
@@ -802,8 +904,13 @@ async def approve_run(run_id: str, approved: bool = True) -> str:
     run = await get_run(run_id)
     if run is None:
         return "missing"
+    if run.status != "waiting_approval":
+        raise ValueError("Run is not waiting for checkpointed approval")
     manifest = load_manifest(run.project)
     graph = build_graph(manifest, run_id)
+    checkpoint = await graph.aget_state({"configurable": {"thread_id": run_id}})
+    if not checkpoint.next:
+        raise ValueError("Approval checkpoint is unavailable. Re-run from the pinned base.")
     final = await graph.ainvoke(
         Command(resume={"approved": approved}),
         {"configurable": {"thread_id": run_id}},

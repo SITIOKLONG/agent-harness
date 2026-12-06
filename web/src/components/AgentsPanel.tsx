@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import type { AgentsData } from "../types";
 
 const LABEL: Record<string, string> = {
+  lead: "Lead",
   strategist: "Strategist",
   builder: "Builders",
   red_team: "Red team",
@@ -18,7 +19,7 @@ export function AgentsPanel({
   runIds?: Set<string>;
   scope?: "shared" | "project";
 }) {
-  const roles = ["strategist", "builder", "red_team", "writer"];
+  const roles = ["lead", "strategist", "builder", "red_team", "writer"];
   const inScope = (runId: string | null | undefined) =>
     runIds ? Boolean(runId && runIds.has(runId)) : true;
   const slots = (data?.slots ?? []).filter((slot) => inScope(slot.run_id));

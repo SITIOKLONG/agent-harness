@@ -15,16 +15,23 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from .config import settings
+from .config import Settings, settings
+from .tools.process import communicate
 
 
 class CodexError(RuntimeError):
     pass
 
 
+class SchemaRejected(CodexError):
+    pass
+
+
 def _args(model: str, effort: str, schema_path: str | None, last_path: str) -> list[str]:
     args = [
         settings.codex_bin,
+        "-a",
+        "never",
         "exec",
         "--ephemeral",
         "--skip-git-repo-check",
@@ -41,7 +48,17 @@ def _args(model: str, effort: str, schema_path: str | None, last_path: str) -> l
         args += ["--output-schema", schema_path]
     if settings.codex_extra_args:
         args[1:1] = shlex.split(settings.codex_extra_args)
-    return args
+    return [*args, "-"]
+
+
+def _cli_env() -> dict[str, str]:
+    control = {name.upper() for name in Settings.model_fields}
+    control.update({"CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "CODEX_PERMISSION_PROFILE"})
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() not in control and not key.startswith("SWARM_")}
+    if settings.codex_home:
+        env["CODEX_HOME"] = settings.codex_home
+    return env
 
 
 async def _run(
@@ -49,29 +66,37 @@ async def _run(
     model: str,
     effort: str,
     schema_path: str | None,
-    timeout: int,
+    timeout: float,
 ) -> str:
     with tempfile.TemporaryDirectory(prefix="codex-llm-") as tmp:
         last = str(Path(tmp) / "last.txt")
         args = _args(model, effort, schema_path, last)
-        env = os.environ.copy()
-        if settings.codex_home:
-            env["CODEX_HOME"] = settings.codex_home
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            cwd=tmp,
-            env=env,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
         try:
-            out, err = await asyncio.wait_for(
-                proc.communicate(prompt.encode()), timeout=timeout
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                cwd=tmp,
+                env=_cli_env(),
+                start_new_session=True,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
-        except TimeoutError:
-            proc.kill()
-            raise CodexError("codex llm timed out") from None
+        except OSError as exc:
+            raise CodexError(f"codex llm could not start: {exc}") from exc
+        try:
+            out, err = await communicate(proc, timeout, prompt.encode())
+        except TimeoutError as exc:
+            raise CodexError("codex llm timed out") from exc
+        if proc.returncode != 0:
+            diagnostic = (err or out).decode(errors="replace").strip()[-1800:]
+            normalized = diagnostic.lower()
+            if schema_path and any(marker in normalized for marker in (
+                "invalid schema", "unsupported schema", "invalid_json_schema",
+                "schema validation error", "unexpected argument '--output-schema'",
+                "unknown option '--output-schema'",
+            )):
+                raise SchemaRejected(diagnostic)
+            raise CodexError(f"codex llm exited {proc.returncode}: {diagnostic or 'no diagnostic'}")
         text = ""
         if Path(last).exists():
             text = Path(last).read_text(errors="replace").strip()
@@ -136,6 +161,7 @@ async def structured(
             "Return ONLY a JSON object that validates against the provided schema. "
             "No prose, no markdown fences."
         )
+        deadline = asyncio.get_running_loop().time() + timeout
         try:
             text = await _run(
                 prompt,
@@ -144,15 +170,18 @@ async def structured(
                 schema_path,
                 timeout,
             )
-        except Exception:
-            # Older servers (or strict-schema quirks) may reject the schema;
-            # retry without it and parse the JSON locally.
+        except SchemaRejected:
+            # Compatibility fallback only. An outage may not consume the full
+            # timeout twice or get converted into a seemingly valid response.
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise
             text = await _run(
                 prompt + "\n\nJSON SCHEMA:\n" + json.dumps(json_schema),
                 model or settings.strategist_model,
                 effort or settings.strategist_effort,
                 None,
-                timeout,
+                remaining,
             )
         return _parse(schema, text)
     finally:

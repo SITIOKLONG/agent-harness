@@ -21,6 +21,7 @@ class Slot:
 
 
 MODEL_LABEL = {
+    "lead": "policy:milestone-evidence",
     "strategist": "codex:gpt-6.2-sol(high)",
     "builder": "mixed:codex+deepseek-flash",
     "red_team": "mixed:deepseek-flash+codex",
@@ -37,6 +38,7 @@ class AgentPool:
 
     def __init__(self) -> None:
         caps = {
+            "lead": 1,
             "strategist": max(1, settings.strategist_slots),
             "builder": max(1, settings.builder_slots),
             "red_team": max(1, settings.red_team_slots),

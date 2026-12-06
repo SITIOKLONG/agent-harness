@@ -37,7 +37,7 @@ export function CampaignRoadmap({ campaign }: { campaign: RsiCampaign }) {
 
   return (
     <section id="campaign-lead" className="campaign-roadmap" aria-label="Campaign Lead and workstreams">
-      <div className="card-title">agent-harness campaign <Pill status={campaign.status} /></div>
+      <div className="card-title">Project Lead roadmap <Pill status={campaign.status} /></div>
       <p>{campaign.goal}</p>
       <div className="campaign-workstreams">
         <div>

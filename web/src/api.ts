@@ -1,4 +1,4 @@
-import type { LibraryPage, AgentsData, Manifest, CampaignRoadmap, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
+import type { PolicyEvolution, LibraryPage, AgentsData, Manifest, CampaignRoadmap, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
 import type { Ev, FleetSnapshot } from "./types";
 import { isHandoff } from "./handoffs.ts";
 
@@ -8,6 +8,12 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export const api = {
+  evolution: (project: string) => fetch(`/api/projects/${encodeURIComponent(project)}/evolution`)
+    .then((r) => json<PolicyEvolution>(r)),
+  rollbackPolicy: (project: string, id: number) =>
+    fetch(`/api/projects/${encodeURIComponent(project)}/evolution/${id}/rollback`, { method: "POST" })
+      .then((r) => json<unknown>(r)),
+
   fleet: ({ signal }: { signal: AbortSignal }) =>
     fetch("/api/fleet/registry", { signal, cache: "no-store" }).then((r) => json<FleetSnapshot>(r)),
   stats: () => fetch("/api/stats").then((r) => json<Stats>(r)),
@@ -61,15 +67,15 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ project, goal, parent_id: parentId || null }),
     }).then((r) => json<Run>(r)),
-  selfReview: () => fetch("/api/projects/agent-harness/self-review", { cache: "no-store" })
+  selfReview: (project: string) => fetch(`/api/projects/${encodeURIComponent(project)}/self-review`, { cache: "no-store" })
     .then((r) => json<SelfReviewStatus>(r)),
-  pauseSelfReview: (paused: boolean) => fetch("/api/projects/agent-harness/self-review", {
+  pauseSelfReview: (paused: boolean, project = "agent-harness") => fetch(`/api/projects/${encodeURIComponent(project)}/self-review`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ paused }),
   }).then((r) => json<SelfReviewStatus>(r)),
-  triageSelfReview: (id: number, release: boolean) => fetch(
-    `/api/projects/agent-harness/self-review/findings/${id}/triage`, {
+  triageSelfReview: (id: number, release: boolean, project = "agent-harness") => fetch(
+    `/api/projects/${encodeURIComponent(project)}/self-review/findings/${id}/triage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ release }),

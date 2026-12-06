@@ -208,6 +208,7 @@ class RsiWork(Base):
     acceptance: Mapped[str] = mapped_column(Text)
     priority: Mapped[int] = mapped_column(Integer)
     depends_on: Mapped[list] = mapped_column(JSON)
+    gate_accept: Mapped[bool] = mapped_column(Boolean, default=False)
     blocker: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), default="pending")
     run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -225,3 +226,35 @@ class RsiDecision(Base):
     reason: Mapped[str] = mapped_column(Text)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EvolutionSample(Base):
+    __tablename__ = "evolution_samples"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    project: Mapped[str] = mapped_column(String(120), index=True)
+    scope: Mapped[str] = mapped_column(String(32), index=True)
+    facts: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EvolutionPolicy(Base):
+    __tablename__ = "evolution_policies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project: Mapped[str] = mapped_column(String(120), index=True)
+    scope: Mapped[str] = mapped_column(String(32), index=True)
+    role: Mapped[str] = mapped_column(String(24))
+    rule: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24))
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EvolutionAudit(Base):
+    __tablename__ = "evolution_audits"
+
+    project: Mapped[str] = mapped_column(String(120), primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    checked_items: Mapped[int] = mapped_column(Integer, default=0)
+    findings: Mapped[list] = mapped_column(JSON, default=list)

@@ -16,7 +16,7 @@ from .models import RsiCampaign, RsiDecision, RsiRoadmap, RsiWork, Run
 from .schemas import ProjectFinding
 
 _lock = asyncio.Lock()
-PROJECT = "agent-harness"
+PROJECT = settings.rsi_project
 
 
 class WorkDraft(BaseModel):
@@ -25,6 +25,7 @@ class WorkDraft(BaseModel):
     acceptance: str = Field(min_length=1, max_length=1500)
     priority: int = Field(default=50, ge=0, le=100)
     depends_on: list[str] = Field(default_factory=list, max_length=12)
+    gate_accept: bool = False
 
 
 class DraftRoadmap(BaseModel):
@@ -39,7 +40,7 @@ async def propose(goal: str) -> list[WorkDraft] | None:
         "For each milestone give an outcome, an observable acceptance check, relative priority and "
         "prerequisite keys. Use unique lowercase keys. Do not invent existing results, treat implementation "
         "activity as success, or declare a generic test gate true proof of product acceptance. "
-        "This is a finite roadmap, not a stream of speculative chores."
+        "Set gate_accept false on every item. This is a finite roadmap, not a stream of speculative chores."
     )
     try:
         if settings.strategist_backend == "codex":
@@ -52,7 +53,7 @@ async def propose(goal: str) -> list[WorkDraft] | None:
                 result = await llm.structured(DraftRoadmap, prompt, goal)
         else:
             return None
-        plan = result.milestones
+        plan = [x.model_copy(update={"gate_accept": False}) for x in result.milestones]
         _validate(plan)
         return plan
     except Exception:
@@ -63,7 +64,7 @@ class BlockerDraft(BaseModel):
     title: str = Field(min_length=1, max_length=180)
     evidence: str = Field(min_length=1, max_length=1200)
     acceptance: str = Field(min_length=1, max_length=1500)
-    run_id: str
+    run_id: str | None = None
 
 
 class ReviewDraft(BaseModel):
@@ -83,7 +84,7 @@ def _record(session, key, action, reason, *, work=None, **data):
 
 def _pack(row: RsiWork) -> dict:
     return {k: getattr(row, k) for k in (
-        "key", "title", "acceptance", "priority", "depends_on",
+        "key", "title", "acceptance", "priority", "depends_on", "gate_accept",
         "blocker", "status", "run_id", "evidence",
     )}
 
@@ -157,6 +158,38 @@ async def view(key: str) -> dict | None:
         }
 
 
+async def report_blocker(
+    key: str, draft: BlockerDraft, *, source: str = "operator", fingerprint: str | None = None,
+) -> dict:
+    async with _lock, Session() as session:
+        await lock_project(session, PROJECT)
+        campaign = await _campaign(session, key)
+        if campaign.status not in {"running", "paused"} or not await session.get(RsiRoadmap, key):
+            raise Conflict("Report blockers on a running or paused campaign with a roadmap")
+        if draft.run_id:
+            run = await session.get(Run, draft.run_id)
+            if not run or run.project != PROJECT or run.cost.get("rsi_id") != key:
+                raise ValueError("Evidence run must belong to this campaign")
+        for item in await _items(session, key):
+            if item.blocker and item.status != "accepted" and (
+                item.evidence.get("fingerprint") == fingerprint if fingerprint
+                else item.evidence.get("report") == draft.evidence
+            ):
+                return _pack(item)
+        slug = "blocker-" + uuid.uuid4().hex[:10]
+        row = RsiWork(
+            campaign_id=key, key=slug, title=draft.title, acceptance=draft.acceptance,
+            priority=100, depends_on=[], gate_accept=False, blocker=True,
+            evidence={"source": source, "report": draft.evidence, "reported_run": draft.run_id,
+                      "fingerprint": fingerprint},
+        )
+        session.add(row)
+        _record(session, key, "blocker", "Reported blocker takes priority over other work.",
+                work=slug, reported_run=draft.run_id)
+        await session.commit()
+        return _pack(row)
+
+
 async def _report_blocker(
     key: str, draft: BlockerDraft, *, fingerprint: str,
 ) -> dict:
@@ -226,7 +259,7 @@ async def record_red_findings(run_id: str, reports: list[dict]) -> None:
             return
 
 
-async def next_work(session: AsyncSession, key: str) -> dict | None:
+async def choose_work(session: AsyncSession, key: str) -> dict | None:
     """Select within the caller's queue transaction, alongside the run claim."""
     campaign = await _campaign(session, key)
     if campaign.status != "running":
@@ -279,8 +312,17 @@ async def finish(key: str, work: str, run_id: str, published: str | None, gate_p
             row.status = "pending"
             action, reason = "deferred", "Milestone deferred until the project blocker is resolved."
         elif not published or gate_proof.get("full_gate_passed") is not True:
-            row.status = "blocked"
-            action, reason = "blocked", "No published candidate with a recorded full gate pass."
+            repairs = int(row.evidence.get("run_repairs", 0))
+            if settings.rsi_auto_evidence and campaign.status == "running" and repairs < max(0, settings.rsi_evidence_retries):
+                row.status = "pending"
+                gates = ", ".join(gate_proof.get("failed_gates", [])) or "see the latest failed run"
+                row.evidence = {**row.evidence, "run_repairs": repairs + 1,
+                                "retry_note": f"Previous run did not publish ({gates}). Diagnose the failing gate and "
+                                              "change the approach. Do not weaken verification."}
+                action, reason = "repair", "No candidate published. Retrying with the recorded gate failures."
+            else:
+                row.status = "blocked"
+                action, reason = "blocked", "No candidate published after the run's retry budget."
         else:
             row.status = "review"
             action, reason = "review", "Candidate published. Milestone acceptance still needs review."
@@ -323,3 +365,60 @@ async def review(key: str, work: str, draft: ReviewDraft) -> dict:
         _record(session, key, draft.action, campaign.note, work=work, run_id=row.run_id)
         await session.commit()
         return _pack(row)
+
+
+async def awaiting_review(key: str) -> dict | None:
+    async with Session() as session:
+        rows = await _items(session, key)
+        return next((_pack(row) for row in rows if row.status == "review" and row.run_id), None)
+
+
+async def resolve_evidence(key: str, work: str, candidate_id: str, assessment) -> str | None:
+    async with _lock, Session() as session:
+        await lock_project(session, PROJECT)
+        campaign = await _campaign(session, key)
+        plan = await session.get(RsiRoadmap, key)
+        row = await session.get(RsiWork, (key, work))
+        if campaign.status != "running" or not row or row.status != "review" or row.run_id != candidate_id:
+            return  # A stop request or newer review superseded this one.
+        candidate = await session.get(Run, candidate_id)
+        if (not candidate or candidate.project != PROJECT or not candidate.cost.get("published_ref")
+                or candidate.cost.get("rsi_id") != key or candidate.cost.get("rsi_work") != work
+                or candidate.status != "merged" or candidate.parent_id != plan.accepted_run):
+            raise Conflict("Evidence candidate does not extend the accepted base")
+        checks = assessment.checks
+        runner_checks = set(row.evidence.get("verified_checks") or [])
+        accepted_evidence = (
+            assessment.verdict == "accept" and bool(checks) and set(checks) <= runner_checks
+            and row.evidence.get("full_gate_passed") is True
+        )
+        unresolved = any(x.blocker and x.status != "accepted" for x in await _items(session, key))
+        row.evidence = {**row.evidence, "acceptance_review": assessment.model_dump()}
+        if unresolved and not row.blocker:
+            row.status = "pending"
+            action, reason = "deferred", "Project blocker takes priority over this reviewed candidate."
+        elif accepted_evidence:
+            row.status = "accepted"
+            plan.accepted_run = candidate_id
+            action, reason = "accepted", assessment.reason
+        else:
+            count = int(row.evidence.get("evidence_retries", 0))
+            row.evidence = {**row.evidence, "evidence_retries": count + 1,
+                            "retry_note": f"{assessment.reason} {assessment.next_check}".strip()[:1200]}
+            row.status = "pending" if count < max(0, settings.rsi_evidence_retries) else "blocked"
+            action = "evidence_retry" if row.status == "pending" else "blocked"
+            reason = assessment.reason if row.status == "pending" else (
+                "Evidence repair budget exhausted. " + assessment.reason
+            )
+        campaign.note = reason
+        _record(session, key, action, reason, work=work, run_id=candidate_id,
+                checks=checks, next_check=assessment.next_check)
+        await session.commit()
+        return action
+
+
+async def next_work(key: str) -> dict | None:
+    """Standalone/test entry point. Queue dispatch uses choose_work in its own claim transaction."""
+    async with _lock, Session.begin() as session:
+        await lock_project(session, PROJECT)
+        return await choose_work(session, key)

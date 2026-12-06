@@ -23,6 +23,9 @@ class SwarmState(TypedDict, total=False):
     winner: dict
     red_verdicts: list[dict]
     m_smoke: dict
+    parent_medium: dict
+    benchmark_medium: dict
+    benchmark_full: dict
     m_medium: dict
     m_full: dict
     red: dict

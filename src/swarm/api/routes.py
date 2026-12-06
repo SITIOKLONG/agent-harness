@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sse_starlette.sse import EventSourceResponse
 
-from .. import rsi, rsi_strategy, self_review, task_queue
+from .. import evolution, rsi, rsi_strategy, self_review, task_queue
 from ..agents import pool
 from ..config import settings
 from ..db import Session
@@ -86,6 +86,8 @@ async def start_rsi(body: NewCampaign):
     goal = body.goal.strip()
     if not goal:
         raise HTTPException(422, "Enter an improvement goal")
+    if any(item.gate_accept for item in body.milestones):
+        raise HTTPException(422, "Milestones require independently reviewed evidence")
     try:
         return await rsi.start(goal, body.parent_id, body.milestones)
     except ValueError as exc:
@@ -107,6 +109,16 @@ async def get_roadmap(campaign_id: str):
     return await rsi_strategy.view(campaign_id)
 
 
+@router.post("/rsi/{campaign_id}/blockers")
+async def report_blocker(campaign_id: str, body: rsi_strategy.BlockerDraft):
+    try:
+        return await rsi_strategy.report_blocker(campaign_id, body)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/rsi/{campaign_id}/roadmap/{work_key}/review")
 async def review_milestone(campaign_id: str, work_key: str, body: rsi_strategy.ReviewDraft):
     try:
@@ -121,6 +133,25 @@ async def review_milestone(campaign_id: str, work_key: str, body: rsi_strategy.R
 async def resume_rsi(campaign_id: str):
     try:
         return await rsi.resume(campaign_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/projects/{project}/evolution")
+async def evolution_history(project: str):
+    try:
+        load_manifest(project)
+    except ProfileError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return await evolution.history(project)
+
+
+@router.post("/projects/{project}/evolution/{policy_id}/rollback")
+async def rollback_evolution(project: str, policy_id: int):
+    try:
+        return await evolution.rollback(project, policy_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -185,6 +216,7 @@ async def projects():
             {
                 "name": m.name,
                 "enabled": m.enabled,
+                "rsi_enabled": m.enabled and m.name == rsi.PROJECT,
                 "description": m.description,
                 "backend": m.backend,
                 "worktree": m.worktree,
@@ -236,22 +268,28 @@ class FindingTriage(BaseModel):
     release: bool
 
 
-@router.get("/projects/agent-harness/self-review")
-async def self_review_status():
-    _queue_manifest(self_review.PROJECT)
+@router.get("/projects/{project}/self-review")
+async def self_review_status(project: str):
+    if project != self_review.PROJECT:
+        raise HTTPException(404, "Self-review not enabled for this project")
+    _queue_manifest(project)
     return await self_review.status()
 
 
-@router.post("/projects/agent-harness/self-review")
-async def self_review_pause(body: ReviewPause):
-    _queue_manifest(self_review.PROJECT)
+@router.post("/projects/{project}/self-review")
+async def self_review_pause(project: str, body: ReviewPause):
+    if project != self_review.PROJECT:
+        raise HTTPException(404, "Self-review not enabled for this project")
+    _queue_manifest(project)
     return await self_review.set_paused(body.paused)
 
 
-@router.post("/projects/agent-harness/self-review/findings/{task_id}/triage")
-async def self_review_triage(task_id: int, body: FindingTriage):
+@router.post("/projects/{project}/self-review/findings/{task_id}/triage")
+async def self_review_triage(project: str, task_id: int, body: FindingTriage):
+    if project != self_review.PROJECT:
+        raise HTTPException(404, "Self-review not enabled for this project")
     try:
-        await task_queue.advance(_queue_manifest(self_review.PROJECT),
+        await task_queue.advance(_queue_manifest(project),
                                  triage=(task_id, body.release))
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -401,8 +439,31 @@ async def approve(run_id: str, body: Approval):
             )}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-    return {"status": await approve_run(run_id, body.approved)}
+    try:
+        status = await approve_run(run_id, body.approved)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if status == "missing":
+        raise HTTPException(404, "Run not found")
+    return {"status": status}
 
+
+@router.post("/runs/{run_id}/retry-interrupted")
+async def retry_interrupted(run_id: str):
+    previous = await get_run(run_id)
+    if not previous:
+        raise HTTPException(404, "Run not found")
+    if previous.status not in {"interrupted", "review_unavailable", "builder_unavailable"}:
+        raise HTTPException(409, "Only an interrupted or infrastructure-blocked run can be retried here")
+    profile = load_manifest(previous.project)
+    if not profile.enabled or profile.worktree != "git" or not previous.cost.get("base_ref"):
+        raise HTTPException(409, "Retry requires an enabled Git profile and a recorded base")
+    if previous.cost.get("rsi_id"):
+        raise HTTPException(409, "Retry a campaign run through its roadmap to preserve ownership")
+    replacement = await create_run(previous.project, previous.goal, previous.parent_id,
+                                   metadata={"base_ref": previous.cost["base_ref"], "retries": previous.id})
+    asyncio.create_task(execute_run(replacement.id))
+    return replacement.model_dump()
 
 @router.get("/events")
 async def events(run_id: str | None = None, after_id: int = 0, limit: int = 200):

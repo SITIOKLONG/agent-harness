@@ -1,156 +1,235 @@
-import { useState, type CSSProperties } from "react";
-import { aggregateHandoffs, isHandoff, preview, type HandoffEdge } from "../handoffs";
-import type { FleetInstance } from "../types";
+import { useRef, useState, type CSSProperties } from "react";
+import type { AgentSlot, Ev } from "../types";
+import { eventKey, formatClock, isFleetHandoff, mergeFleetEvents, runUrl, short, type FleetInstance } from "./fleetData";
 
-// Stable role lanes adapted from the 8422b77108b7 Fleet polish.
-const lanes = ["Control", "Strategy", "Builders", "Verification", "Red team", "Publishing", "Writing"];
+const DESKS = [
+  { label: "Lead", short: "Lead", tone: "gold" },
+  { label: "Strategy", short: "Strategy", tone: "violet" },
+  { label: "Builders", short: "Build", tone: "blue" },
+  { label: "Checker", short: "Check", tone: "green" },
+  { label: "Red team", short: "Review", tone: "rust" },
+  { label: "Publishing", short: "Publish", tone: "green" },
+  { label: "Writing", short: "Write", tone: "slate" },
+  { label: "Hub", short: "Hub", tone: "slate" },
+] as const;
 
-function lane(agent: string): number {
-  if (/^strateg/.test(agent)) return 1;
-  if (/^build/.test(agent)) return 2;
-  if (/^verif/.test(agent)) return 3;
-  if (/^(red_team|review)/.test(agent)) return 4;
-  if (/^publish/.test(agent)) return 5;
-  if (/^writ/.test(agent)) return 6;
-  return 0;
+// Design coordinates are relative to the canvas, not event arrival order.
+const anchor = [
+  [140, 105], [680, 103], [390, 105], [270, 300], [746, 303], [500, 460], [760, 460], [120, 460],
+] as const;
+const linkColors = ["#99742e", "#4b70a0", "#4c6eac", "#6d8c48", "#b66047", "#838044", "#78788f", "#757b74"] as const;
+const sx = (x: number) => `${x / 9.5}%`;
+const sy = (y: number) => `${y / 5.4}%`;
+
+function pathFor(from: number, to: number, index: number) {
+  let [x1, y1] = anchor[from] as readonly [number, number];
+  let [x2, y2] = anchor[to] as readonly [number, number];
+  if (from === to) {
+    x1 -= 28; y1 += 19; x2 += 28; y2 += 19;
+  }
+  const bow = from === to ? 98 + index * 11 : (index % 2 === 0 ? 1 : -1) * (36 + Math.floor(index / 2) * 12);
+  const x = (x1 + x2) / 2;
+  const y = (y1 + y2) / 2 + bow;
+  return { d: `M ${x1} ${y1} Q ${x} ${y} ${x2} ${y2}`, left: sx(x), top: sy((y1 + 2*y + y2)/4) };
 }
 
-function runUrl(instance: FleetInstance, runId: string) {
-  return new URL(`r/${encodeURIComponent(runId)}`, instance.dashboard_url).href;
+function lane(value: string) {
+  if (/^lead/i.test(value)) return 0;
+  if (/^strateg/i.test(value)) return 1;
+  if (/^build/i.test(value)) return 2;
+  if (/^(verif|check)/i.test(value)) return 3;
+  if (/^(red.team|review)/i.test(value)) return 4;
+  if (/^publish/i.test(value)) return 5;
+  if (/^writ/i.test(value)) return 6;
+  return 7;
 }
 
-const direction = ({ from, to }: HandoffEdge) => `${from} → ${to}`;
-const timestamp = (ts: string) => Date.parse(/[zZ]$|[+-]\d\d:\d\d$/.test(ts) ? ts : `${ts}Z`) || 0;
-const shortMessage = (message: string) => preview(message.replace(/^\s*\x60\x60\x60[^\n]*$/gm, "").replace(/\x60/g, ""), 140);
-
-function instanceView(instance: FleetInstance, history: boolean) {
-  const active = instance.active_runs ?? [];
-  const runIds = new Set(active.map(({ id }) => id));
-  const events = (instance.handoffs ?? []).filter(isHandoff);
-  const current = events.filter((event) => runIds.has(event.run_id));
-  const past = history ? events.filter((event) => !runIds.has(event.run_id)) : [];
-  const routes = [
-    ...aggregateHandoffs(current).slice(0, 3).map((handoff) => ({ handoff, old: false })),
-    ...aggregateHandoffs(past).map((handoff) => ({ handoff, old: true })),
-  ].map((route) => ({
-    ...route, instance, key: JSON.stringify([instance.instance_id, route.old, route.handoff.id]),
-  }));
-  return { instance, active, runIds, current, past, routes };
+function name(agent: string) {
+  const known = agent
+    .replace(/^lead:dispatch$/, "Lead")
+    .replace(/^strategize$/, "Strategy")
+    .replace(/^verify:/, "Checker · ")
+    .replace(/^red_team(?=#|$)/, "Red team")
+    .replace(/^integrate:/, "Integrate · ");
+  return known;
 }
 
-export function FleetGraph({ instances, status }: { instances: FleetInstance[]; status?: string }) {
+type Route = { key: string; from: string; to: string; events: Ev[]; old: boolean; instance: FleetInstance };
+const direction = ({ from, to }: Route) => `${from} → ${to}`;
+const instanceLabel = (instance: FleetInstance) => instance.label ||
+  (/^[0-9a-f]{24,}$/i.test(instance.instance_id) ? `Instance ${instance.instance_id.slice(0, 8)}` : instance.instance_id);
+
+function renderInstance(instance: FleetInstance, history: boolean) {
+  const active = instance.status === "online" ? instance.active_runs ?? [] : [];
+  const ids = new Set(active.map(({ id }) => id));
+  const events = instance.status === "online" ? mergeFleetEvents(instance.handoffs ?? []).filter(isFleetHandoff) : [];
+  const current = events.filter((event) => ids.has(event.run_id));
+  const past = history ? events.filter((event) => !ids.has(event.run_id)) : [];
+  const groups = new Map<string, Route>();
+  for (const ev of [...current, ...past]) {
+    const from = String(ev.data.from_agent);
+    const to = String(ev.data.to_agent);
+    const old = !ids.has(ev.run_id);
+    // Instance namespace belongs to the trusted registry response, not the event payload.
+    const key = JSON.stringify([instance.instance_id, old, from, to]);
+    const route = groups.get(key) ?? { key, from, to, events: [], old, instance };
+    route.events.push(ev);
+    groups.set(key, route);
+  }
+  const routes = [...groups.values()];
+  const recent = routes.filter(({ old }) => !old).slice(0, 3);
+  const archived = routes.filter(({ old }) => old).slice(0, 12);
+  const working = (instance.slots ?? []).filter((slot) =>
+    instance.status === "online" && slot.status === "working" && slot.run_id && ids.has(slot.run_id));
+  const traffic = DESKS.map((_, index) =>
+    current.filter(({ data }) => lane(String(data.from_agent)) === index || lane(String(data.to_agent)) === index));
+  const activity = DESKS.map((_, index) => mergeFleetEvents((instance.activity ?? []).filter((ev) =>
+    ev.kind !== "handoff" && ids.has(ev.run_id) && lane(ev.node || ev.role) === index)));
+  return { instance, active, ids, current, working, traffic, activity, routes: [...recent, ...archived] };
+}
+
+export function FleetGraph({ instances, status, sharedIdle = [] }: {
+  instances: FleetInstance[]; status?: string; sharedIdle?: AgentSlot[];
+}) {
+  const canvas = useRef<HTMLDivElement>(null);
   const [history, setHistory] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const views = instances.map((instance) => instanceView(instance, history));
-  const routes = views.flatMap((view) => view.routes);
-  const focus = routes.find((route) => route.key === selected);
-  const latest = [...routes].filter(({ old }) => !old).sort((a, b) =>
-    timestamp(b.handoff.latest.ts) - timestamp(a.handoff.latest.ts),
-  )[0];
+  const views = instances.map((instance) => renderInstance(instance, history));
+  const focus = views.flatMap(({ routes }) => routes).find(({ key }) => key === selected);
+  const idle = new Map<string, number>();
+  for (const slot of sharedIdle) if (slot.status === "resting") {
+    const label = DESKS[lane(slot.role)].label;
+    idle.set(label, (idle.get(label) ?? 0) + 1);
+  }
+  for (const view of views) if (!view.instance.local && view.instance.status === "online") {
+    for (const slot of view.instance.slots ?? []) if (slot.status === "resting") {
+      const label = `${instanceLabel(view.instance)} · ${DESKS[lane(slot.role)].label}`;
+      idle.set(label, (idle.get(label) ?? 0) + 1);
+    }
+  }
 
   return (
-    <div className="fleet" role="group" aria-label="Fleet topology canvas">
+    <section className="fleet-topology" aria-labelledby="fleet-topology-title">
       <div className="fleet-bar">
-        <div>
-          <strong>{instances.length} installations · {instances.filter(({ status }) => status === "online").length} online</strong>
-          <span className="muted">Dedicated logical desks per installation · execution slots shared within each installation</span>
-        </div>
-        <button type="button" className="fleet-history" aria-pressed={history} disabled={!instances.length}
+        <div><div className="fleet-kicker">Coordination map</div><h2 id="fleet-topology-title">Fleet topology</h2></div>
+        <button type="button" className="fleet-history" aria-pressed={history} disabled={!views.length}
           onClick={() => { setHistory(!history); setSelected(null); }}>History</button>
       </div>
-      {status && <p className="fleet-status muted" role="status">{status}</p>}
-      {views.length > 0 && (
-        <div className="fleet-scroll" tabIndex={0} aria-label="Fleet role lanes, scroll across to see more">
+      <div ref={canvas} className="fleet-live-canvas" role="group" aria-label="Fleet topology canvas">
+        <button type="button" className="fleet-expand" title="Toggle full screen" aria-label="Toggle full screen"
+          onClick={() => {
+            const change = document.fullscreenElement ? document.exitFullscreen() : canvas.current?.requestFullscreen();
+            void change?.catch(() => {});
+          }}><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+            <path d="M2.5 6V2.5H6m4 0h3.5V6m0 4v3.5H10M6 13.5H2.5V10" />
+          </svg></button>
+        {status && <p className="fleet-status" role="status">{status}</p>}
+        {views.length > 0 && <div className="fleet-scroll" tabIndex={0}
+          aria-label="Role desks, scroll across to see more">
           <div className="fleet-grid">
-            {views.map(({ instance, active, runIds, current, past, routes }) => (
-              <div className="fleet-instance" key={instance.instance_id} data-instance={instance.instance_id}>
-                <div className="fleet-instance-heading">
-                  <a className="link" href={instance.dashboard_url}>{instance.instance_id} ↗</a>
-                  <span className="muted">{instance.status === "offline" ? "Offline · retrying" :
-                    instance.active_runs === undefined ? "Online · work orders unavailable" :
-                    active.length ? `Online · ${active.length} active runs` : "Online · idle"}</span>
-                  {instance.status === "online" &&
-                    <span className="muted">{instance.activity?.length ?? 0} recent events · {current.length + past.length} handoffs in view</span>}
-                  {active.length > 0 && <ul className="fleet-orders">
-                    {active.map((run) => <li key={run.id}>
-                      <a className="link" href={runUrl(instance, run.id)}>{run.id}</a>
-                      {" · "}{run.status.replace(/_/g, " ")} · {preview(run.goal || "No goal", 85)}
-                      {(instance.work_orders ?? []).filter(({ run_id }) => run_id === run.id).map((order) => (
-                        <div className="muted" key={order.id}>
-                          {preview(order.summary || order.id, 70)} · {order.status} · {order.owner || "unassigned"}
+            {views.map(({ instance, active, working, traffic, activity, routes }) => (
+              <article className="fleet-instance" key={instance.instance_id} data-instance={instance.instance_id}>
+                <header className="fleet-instance-heading">
+                  <a href={instance.dashboard_url} title={instance.instance_id}>{instanceLabel(instance)} <span aria-hidden="true">↗</span></a>
+                  <span className="fleet-instance-state" data-online={instance.status === "online"}>
+                    {instance.status === "offline" ? "Offline · retrying" :
+                      active.length ? `${active.length} active run${active.length === 1 ? "" : "s"}` : "No active runs"}
+                  </span>
+                  {active.slice(0, 1).map((run) => <a className="fleet-current-order" href={runUrl(instance, run.id)} key={run.id}>
+                    {short(run.goal, 140) || run.status.replace(/_/g, " ")}
+                  </a>)}
+                </header>
+                {instance.status === "online" && (active.length > 0 || routes.length > 0) && <div className="fleet-scene">
+                  <svg className="fleet-wires" viewBox="0 0 950 540" preserveAspectRatio="none" aria-hidden="true">
+                    {routes.map((route, index) => {
+                      const from = lane(route.from), to = lane(route.to);
+                      const geometry = pathFor(from, to, index);
+                      const marker = `fleet-arrow-${views.findIndex((item) => item.instance === instance)}-${index}`;
+                      return <g key={route.key} style={{ color: linkColors[to] }} data-tone={route.old ? "old" : "recent"}>
+                        <defs><marker id={marker} markerWidth="7" markerHeight="7" refX="5" refY="3"
+                          orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 6 3 L 0 6 z" fill="currentColor" /></marker></defs>
+                        <path d={geometry.d} vectorEffect="non-scaling-stroke" markerEnd={`url(#${marker})`} />
+                        {!route.old && index === 0 && <circle className="fleet-route-bead" r="2.5" fill="currentColor">
+                          <animateMotion path={geometry.d} dur="4.5s" repeatCount="indefinite" />
+                        </circle>}
+                      </g>;
+                    })}
+                  </svg>
+                  {DESKS.map((desk, i) => {
+                    const seats = working.filter((slot) => lane(slot.node || slot.role) === i);
+                    const report = activity[i][0];
+                    const live = seats.length > 0 || traffic[i].length > 0 || !!report;
+                    const [left, top] = anchor[i];
+                    if (i === 3) {
+                      const verdict = (instance.activity ?? []).find((event) => event.node === "publish" &&
+                        event.kind === "status" && event.message === "publish done");
+                      return <div key={desk.label} className="fleet-checker" style={{ left: sx(left), top: sy(top) }}>
+                        <div className="fleet-checker-disc">VERIFY</div>
+                        {verdict ? <a href={runUrl(instance, verdict.run_id)}>Accepted {verdict.run_id.slice(0, 8)} ↗</a> :
+                          <span>{live ? "Independent verification" : "Verifier on standby"}</span>}
+                      </div>;
+                    }
+                    return live ? (
+                      <div className="fleet-desk" data-tone={desk.tone} key={desk.label} style={{ left: sx(left), top: sy(top) }}>
+                        <div className="fleet-desk-kicker">{desk.label}</div>
+                        <div className="fleet-seat">
+                          <strong><span aria-hidden="true" />{seats[0] ? `${name(seats[0].name)}${seats.length > 1 ? ` +${seats.length - 1}` : ""}` : desk.label}</strong>
+                          <small>{traffic[i].length ? `Coordinating ${traffic[i].length} message${traffic[i].length === 1 ? "" : "s"}` :
+                            seats.length ? "Working now" : "Recent activity"}</small>
+                          {report && <p>{short(report.message, 64)}</p>}
                         </div>
-                      ))}
-                    </li>)}
-                  </ul>}
-                </div>
-                <div className="fleet-lanes">
-                  {lanes.map((name, index) => {
-                    const workers = (instance.slots ?? []).filter((slot) =>
-                      slot.status === "working" && slot.run_id && runIds.has(slot.run_id) &&
-                      lane(slot.node || slot.role) === index,
-                    );
-                    const messages = current.filter(({ data }) =>
-                      lane(String(data.from_agent)) === index || lane(String(data.to_agent)) === index,
-                    ).length;
-                    const activity = (instance.activity ?? []).filter((event) =>
-                      event.kind !== "handoff" && runIds.has(event.run_id) &&
-                      lane(event.node || event.role) === index,
-                    ).length;
-                    const capacity = Object.entries(instance.capacities ?? {})
-                      .filter(([role]) => lane(role) === index).reduce((total, [, n]) => total + n, 0);
-                    return (
-                      <div key={name} className="fleet-desk" data-idle={!workers.length && !messages && !activity}>
-                        <strong>{name}</strong>
-                        <span>{instance.status === "offline" ? "Unavailable" : `${activity} events · ${messages} handoffs`}</span>
-                        {capacity > 0 && <span>{workers.length}/{capacity} shared slots working</span>}
-                        {workers.length > 0 && <span>Owners · {workers.map(({ name }) => name).join(", ")}</span>}
                       </div>
-                    );
+                    ) : null;
                   })}
-                </div>
-                <div className="fleet-tracks">
-                  {routes.map(({ handoff, key, old }) => {
-                    const from = lane(handoff.from), to = lane(handoff.to);
-                    return (
-                      <div className="fleet-track" key={key} data-tone={old ? "old" : "recent"}>
-                        <button type="button" className="fleet-edge" data-left={from > to} data-loop={from === to}
-                          style={{ gridColumn: `${Math.min(from, to) + 1} / ${Math.max(from, to) + 2}`,
-                            "--span": Math.abs(from - to) + 1 } as CSSProperties}
-                          aria-pressed={focus?.key === key}
-                          aria-label={`${instance.instance_id}, ${direction(handoff)}, ${handoff.count} messages${old ? ", history" : ""}`}
-                          onClick={() => setSelected(focus?.key === key ? null : key)}>
-                          <span className="fleet-wire" aria-hidden="true" />
-                          <span className="fleet-badge">{direction(handoff)} · {handoff.count}</span>
-                        </button>
-                      </div>
-                    );
+                  {routes.map((route, index) => {
+                    const from = lane(route.from), to = lane(route.to);
+                    const geometry = pathFor(from, to, index);
+                    const preview = !route.old && index === 0 ? short(route.events[0].message, 92) : "";
+                    return <div key={route.key} className="fleet-track" style={{ left: geometry.left, top: geometry.top }}
+                      data-tone={route.old ? "old" : "recent"}>
+                      <button type="button" className="fleet-edge" data-left={anchor[from][0] > anchor[to][0]}
+                        style={{ "--route-color": linkColors[to] } as CSSProperties}
+                        aria-pressed={focus?.key === route.key}
+                        aria-label={`${instanceLabel(instance)}, ${direction(route)}, ${route.events.length} messages`}
+                        onClick={() => setSelected(focus?.key === route.key ? null : route.key)}>
+                        <span className="fleet-badge">{direction(route)} · {route.events.length}</span>
+                      </button>
+                      {preview && <div className="fleet-wire-preview"><span aria-hidden="true">↳</span> {preview}</div>}
+                    </div>;
                   })}
-                  {!routes.length && <p className="fleet-empty muted">{instance.status === "offline" ?
-                    "Waiting for the installation to reconnect." : "No handoffs in this view."}</p>}
-                </div>
-              </div>
+                  {!!instance.work_orders?.length && <div className="fleet-orders">
+                    {instance.work_orders.filter(({ run_id }) => active.some(({ id }) => id === run_id)).slice(0, 4)
+                      .map((order) => <a href={runUrl(instance, order.run_id)} key={JSON.stringify([order.run_id, order.id])}>
+                        <span className="fleet-worker-ring" aria-hidden="true" />
+                        {short(order.summary || order.id, 48)} · {order.status}
+                      </a>)}
+                  </div>}
+                </div>}
+                {active.length > 0 && !routes.length && <p className="fleet-empty">No recorded handoffs yet.</p>}
+              </article>
             ))}
           </div>
-        </div>
-      )}
-      {latest && <div className="fleet-preview">
-        <div className="fleet-preview-heading">Latest active handoff · {latest.instance.instance_id}</div>
-        <strong>{direction(latest.handoff)}</strong>
-        <p>{shortMessage(latest.handoff.latest.message)}</p>
-      </div>}
-      {focus && <section className="fleet-preview" aria-label="Selected handoff messages">
-        <div className="fleet-preview-heading">
-          <span>{focus.old ? "Historical handoff" : "Selected handoff"} · {focus.instance.instance_id}</span>
-          <button type="button" className="fleet-history" onClick={() => setSelected(null)}>Close messages</button>
-        </div>
-        <strong>{direction(focus.handoff)}</strong>
-        <ul>
-          {[...focus.handoff.messages].reverse().map((event) => <li key={JSON.stringify([event.run_id, event.id, event.ts])}>
-            <a href={`${runUrl(focus.instance, event.run_id)}#handoffs`}>Run {event.run_id} ↗</a>
-            <p>{event.message || "(no message text)"}</p>
-          </li>)}
-        </ul>
-      </section>}
-    </div>
+        </div>}
+        {focus && <section className="fleet-selection" aria-label="Selected handoff messages">
+          <div className="fleet-selection-title">
+            <div><span className="fleet-kicker">{instanceLabel(focus.instance)} · {focus.old ? "History" : "Current route"}</span>
+              <strong>{direction(focus)}</strong></div>
+            <button type="button" className="fleet-history" onClick={() => setSelected(null)}>Close messages</button>
+          </div>
+          <ul>
+            {focus.events.map((ev) => <li key={eventKey(ev)}>
+              <time dateTime={ev.ts}>{formatClock(ev.ts)}</time>
+              <p>{ev.message || "(No message text)"}</p>
+              <a href={`${runUrl(focus.instance, ev.run_id) ?? ""}#handoffs`}>Open run ↗</a>
+            </li>)}
+          </ul>
+        </section>}
+      </div>
+      {idle.size > 0 && <details className="fleet-resting">
+        <summary><strong>{[...idle.values()].reduce((a, b) => a + b, 0)} resting</strong>
+          <span>Available seats, separate from active work</span></summary>
+        <ul>{[...idle].map(([label, count]) => <li key={label}>{label} <span>{count} {count === 1 ? "seat" : "seats"}</span></li>)}</ul>
+      </details>}
+    </section>
   );
 }

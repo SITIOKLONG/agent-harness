@@ -89,7 +89,7 @@ async def exercise(name):
         await update_run(run.id, status="running")
         board = desk.Desk(run.id)
         plan = {"items": [
-            {"id": "first", "scope": ["nested/base.txt"],
+            {"id": "first", "scope": ["nested/base.txt"], "depends_on": [],
              "summary": "first", "acceptance": "Write reviewed text"},
             {"id": "second", "scope": ["second.txt"], "depends_on": ["first"],
              "summary": "second", "acceptance": "Write approved text"},

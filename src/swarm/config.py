@@ -45,17 +45,22 @@ class Settings(BaseSettings):
     builder_slots: int = 3
     red_team_slots: int = 3
     strategist_slots: int = 2
+    rsi_project: str = "agent-harness"
     rsi_base_ref: str = "HEAD"
     rsi_interval_s: int = 30
     self_review_interval_s: int = Field(default=900, ge=1)
     self_review_timeout_s: int = Field(default=15, ge=1, le=60)
+    rsi_auto_evidence: bool = True
+    rsi_policy_evolution: bool = True
+    rsi_audit_interval_s: int = 120
+    rsi_evidence_retries: int = 2
     red_team_policy: str = "majority"  # any | majority
 
     # ── model routing ────────────────────────────────────────────────
     strategist_backend: str = "codex"  # codex | deepseek
     strategist_model: str = "gpt-6.2-sol"
     strategist_effort: str = "high"
-    builder_backends: str = "codex,opencode"  # comma separated, round-robin
+    builder_backends: str = ""  # optional explicit round-robin override
     opencode_bin: str = "opencode"
     opencode_model: str = "opencode/deepseek-v4.1-flash-free"
     red_team_backends: str = "deepseek,codex"

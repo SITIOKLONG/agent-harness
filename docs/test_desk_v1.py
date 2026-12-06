@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import update
 
-from swarm import desk, graph
+from swarm import cooperative, desk, graph
+from swarm.agents import AgentPool
 from swarm.api.routes import events, work_items
 from swarm.config import settings
 from swarm.db import Session, init_db
@@ -80,6 +81,9 @@ def git(wt, *args):
 @pytest.mark.parametrize("interrupt", [False, True])
 async def test_cooperative_git_gates(tmp_path, monkeypatch, interrupt):
     await init_db()
+    pool = AgentPool()
+    monkeypatch.setattr(graph, "pool", pool)
+    monkeypatch.setattr(cooperative, "pool", pool)
     await graph.init_checkpointer()
     repo = tmp_path / "repo"
     repo.mkdir()

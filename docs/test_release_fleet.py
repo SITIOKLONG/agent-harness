@@ -142,7 +142,11 @@ async def browser(ws_url, url, password, rows, state, evidence):
         assert await js("""(() => {
           const box = document.querySelector('.fleet-scroll');
           box.scrollLeft = box.scrollWidth;
-          return document.documentElement.scrollWidth === 390 && box.scrollLeft > 0;
+          // Desktop emulation can reserve a native vertical scrollbar inside 390px.
+          return window.innerWidth === 390
+            && document.documentElement.scrollWidth === document.documentElement.clientWidth
+            && box.scrollWidth > box.clientWidth
+            && box.scrollLeft > 0;
         })()""")
         await shot("fleet-narrow.png")
 

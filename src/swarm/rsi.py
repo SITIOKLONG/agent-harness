@@ -7,14 +7,17 @@ import uuid
 
 from sqlalchemy import select, update
 
+from . import evolution, rsi_acceptance
 from . import rsi_strategy as strategy, task_queue
+from .agents import pool
 from .config import settings
 from .db import Session, lock_project
 from .events import bus
+from .messages import handoff
 from .graph import execute_run
 from .models import RsiCampaign, RsiRoadmap, RsiWork, Run
 from .profiles import ProfileError, load_manifest
-from .store import get_run, list_nodes
+from .store import get_run, get_verdict, list_nodes
 from .tools.worktree import resolve_commit
 
 PROJECT = strategy.PROJECT
@@ -27,9 +30,9 @@ log = logging.getLogger(__name__)
 def _view(row: RsiCampaign | None) -> dict | None:
     if not row:
         return None
-    return {field: getattr(row, field) for field in (
+    return {"auto_evidence": settings.rsi_auto_evidence, **{field: getattr(row, field) for field in (
         "id", "status", "goal", "iteration", "current_run", "last_published", "note"
-    )}
+    )}}
 
 
 async def campaign(campaign_id: str | None = None) -> dict | None:
@@ -143,6 +146,7 @@ async def _gate_evidence(run_id: str, published: str | None) -> dict:
         "full_gate_passed": bool(candidate and candidate.cost.get("published_ref")
                                  and full and full["status"] == "done"
                                  and full["metrics"].get("passed") is True),
+        "verified_checks": (full["metrics"].get("verified_checks") or []) if full else [],
         "failed_gates": [n["name"] for n in nodes if n["status"] in {"failed", "block", "blocked"}][:12],
     }
 
@@ -151,11 +155,47 @@ async def _loop(
     key: str, goal: str, parent: str | None, base: str | None, *, suggest: bool = False,
 ) -> None:
     try:
-        drafts = await strategy.propose(goal) if suggest else None
+        drafts = None
+        if suggest:
+            lead = await pool.acquire("lead", key, "lead:plan", model=settings.strategist_model)
+            try:
+                drafts = await strategy.propose(goal)
+            finally:
+                await pool.release(lead)
         async with Session() as session:
             await strategy.seed(session, key, goal, parent, base, drafts, source="strategist")
             await session.commit()
         while (await campaign(key) or {}).get("status") == "running":
+            review_work = await strategy.awaiting_review(key) if settings.rsi_auto_evidence else None
+            if review_work:
+                await _update(key, note="Independently checking the candidate against milestone evidence.")
+                candidate_id = review_work["run_id"]
+                lead = await pool.acquire("lead", candidate_id, "lead:acceptance")
+                try:
+                    assessment = await rsi_acceptance.evaluate(review_work, candidate_id)
+                    action = await strategy.resolve_evidence(key, review_work["key"], candidate_id, assessment)
+                    if action in {"accepted", "evidence_retry", "blocked"}:
+                        proof = await _gate_evidence(candidate_id, candidate_id)
+                        r = await get_run(candidate_id)
+                        verdict = await get_verdict(candidate_id)
+                        policies = await evolution.observe(
+                            candidate_id, PROJECT, evolution.scope_for(PROJECT, review_work),
+                            accepted=action == "accepted",
+                            coverage_miss=(assessment.defect == "missing_proof" and proof["full_gate_passed"]),
+                            checks=proof["verified_checks"],
+                            baseline_approved=bool(verdict and verdict["lens"] == "aggregate"
+                                                   and verdict["decision"] == "approve"),
+                            reason=assessment.reason,
+                            lead_trial=r.cost.get("lead_policy") if r else None,
+                        )
+                        for policy in policies:
+                            await bus.publish(candidate_id, role=policy["role"], node="evolution",
+                                              kind="decision",
+                                              message=f"{policy['role']} policy {policy['id']}: {policy['status']}",
+                                              data={"policy": policy})
+                finally:
+                    await pool.release(lead)
+                continue
             claim = await task_queue.claim_campaign(key)
             if not claim:
                 if (await campaign(key) or {}).get("status") == "running":
@@ -164,17 +204,32 @@ async def _loop(
                 break
             run_id, chosen = claim
             iteration = (await campaign(key))["iteration"]
-            await bus.publish(run_id, role="orchestrator", node="roadmap", kind="decision",
-                              message=chosen["reason"], data={"milestone": chosen["key"], "role": "Lead"})
+            policy = chosen.get("policy")
+            lead = await pool.acquire("lead", run_id, "lead:dispatch")
+            try:
+                await bus.publish(run_id, role="lead", node="roadmap", kind="decision",
+                                  message=chosen["reason"], data={"milestone": chosen["key"], "policy": policy})
+                await handoff(run_id, "lead:dispatch", "strategize", "milestone",
+                              chosen["title"], from_slot=lead.name)
+            finally:
+                await pool.release(lead)
             await execute_run(run_id)
             while waiting := await _in_round(key, iteration, "waiting_approval"):
+                if (await campaign(key) or {}).get("status") != "running":
+                    break
                 await _update(key, current_run=waiting, note="Waiting for run approval")
                 await asyncio.sleep(2)
             published = await _in_round(key, iteration, "merged")
             if published:
                 await _update(key, last_published=published)
             proof = await _gate_evidence(run_id, published)
-            await strategy.finish(key, chosen["key"], run_id, published, proof)
+            outcome = await strategy.finish(key, chosen["key"], run_id, published, proof)
+            if not published and policy and policy["status"] == "trial" and outcome != "pending":
+                failed_trial = await evolution.close_failed_trial(PROJECT, policy["id"], run_id, proof["failed_gates"])
+                if failed_trial:
+                    await bus.publish(run_id, role="lead", node="evolution", kind="decision",
+                                      message=f"Lead trial {policy['id']} did not pass its canary",
+                                      data={"policy": failed_trial})
         if (await campaign(key) or {}).get("status") == "stopping":
             await _update(key, status="stopped", note="Stopped. Published branches are unchanged.")
     except Exception:

@@ -25,7 +25,7 @@ export function ProjectQueue({ project, enabled }: { project: string; enabled: b
     onSuccess: refresh,
   });
   const triage = useMutation({
-    mutationFn: ({ id, release }: { id: number; release: boolean }) => api.triageSelfReview(id, release),
+    mutationFn: ({ id, release }: { id: number; release: boolean }) => api.triageSelfReview(id, release, project),
     onSuccess: refresh,
   });
   const error = queue.error || add.error || skip.error || triage.error;

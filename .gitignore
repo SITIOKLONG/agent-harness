@@ -28,3 +28,6 @@ web/.vite/
 
 # os
 .DS_Store
+
+# Local dependency symlink in offline integration worktrees
+/web/node_modules

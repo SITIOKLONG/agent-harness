@@ -1,3 +1,5 @@
+import { CampaignRoadmap } from "../components/CampaignRoadmap";
+import { EvolutionPanel } from "../components/EvolutionPanel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -16,7 +18,9 @@ export default function Project() {
   const [goal, setGoal] = useState("");
   const [parentId, setParentId] = useState("");
   const [follow, setFollow] = useState(true);
-  const selfProject = name === "agent-harness";
+  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const project = (projects.data ?? []).find((p) => p.name === name);
+  const selfProject = project?.rsi_enabled ?? name === "agent-harness";
   const campaign = useQuery({
     queryKey: ["rsi"],
     queryFn: api.campaign,
@@ -25,9 +29,6 @@ export default function Project() {
   });
   const active = campaign.data?.status === "running" || campaign.data?.status === "stopping";
   const [selected, setSelected] = useState<string | null>(null);
-
-  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
-  const project = (projects.data ?? []).find((p) => p.name === name);
 
   const runs = useQuery({
     queryKey: ["runs", name],
@@ -52,7 +53,7 @@ export default function Project() {
 
   const startCampaign = useMutation({
     mutationFn: () => api.startCampaign(
-      goal.trim() || "Improve agent-harness and make the frontend easier to use.", parentId,
+      goal.trim() || `Identify and verify the most consequential improvement for ${name}.`, parentId,
     ),
     onSuccess: (value) => { setFollow(true); qc.setQueryData(["rsi"], value); },
   });
@@ -93,9 +94,10 @@ export default function Project() {
       </section>
 
       <ProjectSwarm key={name} project={name} runs={runs.data ?? []} agents={agents.data} />
+      {project && <section className="card"><EvolutionPanel project={name} /></section>}
       <ProjectQueue key={name} project={name} enabled={!!project?.enabled} />
 
-      {selfProject && <SelfReview />}
+      {selfProject && <SelfReview key={name} project={name} />}
 
       {selfProject && (
         <section className="card rsi-control" aria-label="Improvement campaign">
@@ -120,7 +122,7 @@ export default function Project() {
                 setSelected(campaign.data!.last_published);
               }}>Last published</button>}
           </div>
-          <Link className="link small" to="/#campaign-lead">Review workstreams on Fleet</Link>
+          {campaign.data && <CampaignRoadmap key={campaign.data.id} campaign={campaign.data} />}
           {(campaign.error || startCampaign.error || stopCampaign.error) &&
             <div className="err small">{String(campaign.error || startCampaign.error || stopCampaign.error)}</div>}
         </section>

@@ -16,6 +16,7 @@ async def publish(run_id: str, state: dict, manifest: Manifest) -> dict:
         "run_id": run_id,
         "project": manifest.name,
         "status": "merged",
+        "benchmark": state.get("benchmark_full") or None,
         "score": (state.get("m_full") or state.get("m_medium") or {}).get("score"),
         "smoke": state.get("m_smoke"),
         "medium": state.get("m_medium"),

@@ -19,6 +19,7 @@ class Worktree:
     repo: str
     mode: str
     branch: str | None = None
+    base_ref: str | None = None
 
 
 async def _run(cmd: list[str], cwd: str | None = None, timeout: int = 180) -> str:
@@ -50,9 +51,10 @@ async def create(
         shutil.rmtree(path)
 
     if manifest.worktree == "git":
+        base_ref = await resolve_commit(str(repo), base_ref or "HEAD")
         branch = f"swarm/{run_id}{suffix}"
         await _run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(path), base_ref or "HEAD"])
-        return Worktree(path=str(path), repo=str(repo), mode="git", branch=branch)
+        return Worktree(path=str(path), repo=str(repo), mode="git", branch=branch, base_ref=base_ref)
 
     shutil.copytree(repo, path, ignore=IGNORE)
     return Worktree(path=str(path), repo=str(repo), mode="copy")
@@ -71,7 +73,7 @@ async def remove(wt: Worktree) -> None:
 async def diff(wt: Worktree) -> str:
     if wt.mode == "git":
         await _run(["git", "-C", wt.path, "add", "-N", "."])
-        return await _run(["git", "-C", wt.path, "diff", "HEAD"])
+        return await _run(["git", "-C", wt.path, "diff", wt.base_ref or "HEAD"])
 
     before = snapshot(wt.repo)
     after = snapshot(wt.path)
@@ -96,12 +98,10 @@ async def diff(wt: Worktree) -> str:
 
 async def changed_files(wt: Worktree) -> list[str]:
     if wt.mode == "git":
-        out = await _run(["git", "-C", wt.path, "status", "--porcelain"])
-        files = []
-        for line in out.splitlines():
-            if len(line) > 3:
-                files.append(line[3:].strip())
-        return files
+        await _run(["git", "-C", wt.path, "add", "-N", "."])
+        out = await _run(["git", "-C", wt.path, "diff", "--name-only", "-z",
+                          "--no-renames", wt.base_ref or "HEAD"])
+        return [path for path in out.split("\0") if path]
     before = snapshot(wt.repo)
     after = snapshot(wt.path)
     return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))

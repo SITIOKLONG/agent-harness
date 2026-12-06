@@ -2,18 +2,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import type { SelfReviewRun } from "../types";
 
-const queryKey = ["self-review"];
 const when = (value: string) => new Date(value).toLocaleString();
 
 function source(run: SelfReviewRun) {
   return `${run.trigger} · ${run.approved_revision ? run.approved_revision.slice(0, 12) : "no approved revision yet"}`;
 }
 
-export function SelfReview() {
+export function SelfReview({ project }: { project: string }) {
+  const queryKey = ["self-review", project];
   const qc = useQueryClient();
-  const status = useQuery({ queryKey, queryFn: api.selfReview, refetchInterval: 2500 });
+  const status = useQuery({ queryKey, queryFn: () => api.selfReview(project), refetchInterval: 2500 });
   const pause = useMutation({
-    mutationFn: api.pauseSelfReview,
+    mutationFn: (paused: boolean) => api.pauseSelfReview(paused, project),
     onSuccess: () => qc.invalidateQueries({ queryKey }),
   });
   const data = status.error ? undefined : status.data;
