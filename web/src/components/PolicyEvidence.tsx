@@ -30,6 +30,9 @@ export function PolicyEvidence({ policy, enabled, children }: {
         : "This alternate strategy is being tested on the next distinct candidate. It has not become the default."}
     </p>}
     {p.status === "rolled_back" && <p className="small">The saved evidence is retained. This policy is no longer in use.</p>}
+    {e.rollback && <p className="small">Prior state · {e.rollback.from.replace(/_/g, " ")} ·
+      {" "}<time dateTime={e.rollback.at}>{e.rollback.at.slice(0, 19).replace("T", " ")} UTC</time>
+    </p>}
     {e.criterion && <p className="small">Trial criterion · {e.criterion}</p>}
     {typeof e.baseline_misses === "number" && <p className="policy-result">
       <strong>{e.baseline_misses} → {e.candidate_misses ?? "—"}</strong> missed cases in held-out replay

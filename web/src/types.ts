@@ -233,6 +233,7 @@ export type EvolutionPolicy = {
     canary_accepted?: boolean;
     checks?: string[];
     failed_gates?: string[];
+    rollback?: { from: string; at: string };
     experiment?: {
       source: string;
       method: string;
