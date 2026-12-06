@@ -226,6 +226,10 @@ export type EvolutionPolicy = {
     baseline_misses?: number;
     candidate_misses?: number;
     false_blocks?: number;
+    comparison?: "missed_review_alerts";
+    false_alerts?: number;
+    replay_improved?: boolean;
+    declaration?: { locator: string; fingerprint: string };
     incumbent_failures?: string[];
     criterion?: string;
     positive_canary?: string;

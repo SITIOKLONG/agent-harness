@@ -1,12 +1,17 @@
 import type { Ev, EvolutionPolicy } from "../types";
 
+const REVIEW_ADVISORY = "review_repeated_irrelevant_proof";
+
 const names: Record<string, string> = {
   require_focused_proof: "Require an executed acceptance check before publishing",
+  [REVIEW_ADVISORY]: "Review advisory for repeated irrelevant proof",
   proof_first_trial: "Reproduce the gap before changing the implementation",
 };
 
 export const policyName = (rule: string) => names[rule] ?? rule;
 export const policyRole = (role: string) => role === "red_team" ? "Red team" : role === "lead" ? "Lead" : role;
+export const isReviewAdvisory = (policy: EvolutionPolicy) =>
+  policy.rule === REVIEW_ADVISORY || policy.evidence.comparison === "missed_review_alerts";
 
 export function policyEvent(event: Ev): EvolutionPolicy | undefined {
   if (event.kind !== "decision" || event.node !== "evolution") return;
@@ -20,7 +25,8 @@ export function policyEvent(event: Ev): EvolutionPolicy | undefined {
 
 export function sourceRuns(policy: EvolutionPolicy) {
   const e = policy.evidence;
-  const heldOut = Array.isArray(e.held_out) ? e.held_out.filter((id) => id !== e.positive_canary) : [];
+  const heldOut = Array.isArray(e.held_out) ? e.held_out.filter((id) =>
+    id !== e.positive_canary && (!isReviewAdvisory(policy) || id !== e.discovered_on)) : [];
   return [
     { label: "Discovery miss", ids: e.discovered_on ? [e.discovered_on] : [] },
     { label: "Held-out replay", ids: heldOut },

@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import type { EvolutionPolicy, EvolutionSample } from "../types";
-import { policyName, policyRole, runEvidencePath, sourceRuns } from "./policyData";
+import { isReviewAdvisory, policyName, policyRole, runEvidencePath, sourceRuns } from "./policyData";
 import "./policy.css";
 
 function phase(policy: EvolutionPolicy, enabled: boolean | undefined) {
@@ -16,6 +16,9 @@ export function PolicyEvidence({ policy, enabled, children }: {
 }) {
   const p = policy;
   const e = p.evidence;
+  const advisory = isReviewAdvisory(p);
+  const sources = sourceRuns(p);
+  const hasHeldOut = sources.some(({ label }) => label === "Held-out replay");
   return <article className="policy-card" id={`policy-${p.id}`}>
     <div className="policy-card-heading">
       <div>
@@ -25,7 +28,16 @@ export function PolicyEvidence({ policy, enabled, children }: {
       <span className="policy-phase" data-status={p.status} data-enabled={enabled}>{phase(p, enabled)}</span>
     </div>
     <p className="policy-scope">Milestone scope <code>{p.scope}</code></p>
-    {p.status === "trial" && <p className="small">
+    {advisory && <p className="small">
+      This advisory only prioritizes independent review for a matching proof. It does not veto a candidate or change acceptance gates.
+    </p>}
+    {p.status === "trial" && advisory && <p className="small">
+      {!hasHeldOut ? "The discovery fixed the proof signature. A separate held-out example is still needed."
+        : e.replay_improved ? "Held-out replay improved. A later positive canary is still needed before promotion."
+        : "Held-out replay has not shown an improvement."}
+      {" "}This trial does not route candidates.
+    </p>}
+    {p.status === "trial" && !advisory && <p className="small">
       {p.role === "red_team" ? "Replay passed. This proposed check does not enforce anything while awaiting a positive canary."
         : "This alternate strategy is being tested on the next distinct candidate. It has not become the default."}
     </p>}
@@ -34,15 +46,22 @@ export function PolicyEvidence({ policy, enabled, children }: {
       {" "}<time dateTime={e.rollback.at}>{e.rollback.at.slice(0, 19).replace("T", " ")} UTC</time>
     </p>}
     {e.criterion && <p className="small">Trial criterion · {e.criterion}</p>}
-    {typeof e.baseline_misses === "number" && <p className="policy-result">
+    {advisory && e.declaration?.locator && <p className="policy-scope">
+      Proof locator fixed at discovery <code>{e.declaration.locator}</code>
+    </p>}
+    {advisory && typeof e.baseline_misses === "number" && <p className="policy-result">
+      {hasHeldOut && <><strong>{e.baseline_misses} → {e.candidate_misses ?? "—"}</strong> missed review alerts in held-out replay · </>}
+      {e.false_alerts ?? "—"} false alerts
+    </p>}
+    {!advisory && typeof e.baseline_misses === "number" && <p className="policy-result">
       <strong>{e.baseline_misses} → {e.candidate_misses ?? "—"}</strong> missed cases in held-out replay
       <span> · {e.false_blocks ?? "—"} false blocks</span>
     </p>}
     {e.canary_accepted !== undefined && <p className="policy-result">
       {e.canary_accepted ? "Canary met independent milestone acceptance." : "Canary did not meet independent milestone acceptance."}
     </p>}
-    {sourceRuns(p).length > 0 && <dl className="policy-sources">
-      {sourceRuns(p).map(({ label, ids }) => <div key={label}>
+    {sources.length > 0 && <dl className="policy-sources">
+      {sources.map(({ label, ids }) => <div key={label}>
         <dt>{label}</dt>
         <dd>{ids.map((id) => <Link key={id} to={runEvidencePath(id)} aria-label={`${label} • run ${id}`}>{id} ↗</Link>)}</dd>
       </div>)}
