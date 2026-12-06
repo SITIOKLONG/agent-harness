@@ -1,5 +1,5 @@
 import { mergeFleetEvents } from "./fleetData";
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AgentSlot } from "../types";
 import { eventKey, formatClock, runUrl, short, type FleetInstance } from "./fleetData";
 import { fleetSeats, type FleetSeat, type SeatGroup, type SeatHandoff } from "./fleetSeats";
@@ -50,70 +50,104 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
   onSeat: (seat: string) => void; onRoute: (key: string) => void;
 }) {
   const scene = useRef<HTMLDivElement>(null);
-  const [curve, setCurve] = useState("");
+  const [wires, setWires] = useState<Record<string, { path: string; x: number; y: number }>>({});
+  const geometryKey = JSON.stringify([group.seats.map(s => s.id), group.routes.map(r => r.key)]);
+  const geometryRoutes = useRef(group.routes);
+  useLayoutEffect(() => { geometryRoutes.current = group.routes; }, [group.routes]);
   useLayoutEffect(() => {
-    const root = scene.current;
-    if (!root || !selection) { setCurve(""); return; }
+    const root = scene.current!;
     const endpoint = (seat: FleetSeat) =>
       root.querySelector<HTMLElement>(`[data-seat-id="${CSS.escape(seat.id)}"]`) ??
       root.querySelector<HTMLElement>(`[data-desk="${deskOf(seat)}"]`);
-    const from = endpoint(selection.from), to = endpoint(selection.to);
-    if (!from || !to || from === to) { setCurve(""); return; }
+    const pairs = new Map<string, number>();
+    const connections = geometryRoutes.current.flatMap(route => {
+      const from = endpoint(route.from), to = endpoint(route.to);
+      if (!from || !to) return [];
+      const pair = [from.dataset.seatId ?? from.dataset.desk, to.dataset.seatId ?? to.dataset.desk].sort();
+      const key = JSON.stringify(pair);
+      const lane = pairs.get(key) ?? 0;
+      pairs.set(key, lane + 1);
+      return [{ route, from, to, lane }];
+    });
     function measure() {
-      const bounds = root!.getBoundingClientRect();
-      const a = from!.getBoundingClientRect(), b = to!.getBoundingClientRect();
-      const x = (a.left + a.right) / 2 - bounds.left, y = (a.top + a.bottom) / 2 - bounds.top;
-      const tx = (b.left + b.right) / 2 - bounds.left, ty = (b.top + b.bottom) / 2 - bounds.top;
-      setCurve(`M ${x} ${y} Q ${(x + tx) / 2} ${Math.max(12, (y + ty) / 2 - 48)} ${tx} ${ty}`);
+      const bounds = root.getBoundingClientRect();
+      const next: typeof wires = {};
+      for (const { route, from, to, lane } of connections) {
+        const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+        const x = (a.left + a.right) / 2 - bounds.left, y = (a.top + a.bottom) / 2 - bounds.top;
+        const tx = (b.left + b.right) / 2 - bounds.left, ty = (b.top + b.bottom) / 2 - bounds.top;
+        const left = tx < x;
+        const offset = 30 + (lane % 2 ? -1 : 1) * Math.ceil(lane / 2) * 26;
+        if (from === to || Math.abs(tx - x) < 6) {
+          const room = Math.min(x, tx) > bounds.width / 2 ? -1 : 1;
+          const bend = (Math.max(a.width, b.width) / 2 + 24 + lane * 22) * room;
+          const loop = from === to;
+          const start = y - (loop ? 11 : 0), end = ty + (loop ? 11 : 0);
+          next[route.key] = {
+            path: `M ${x} ${start} C ${x + bend} ${start - (loop ? 18 : 0)} ${tx + bend} ${end + (loop ? 18 : 0)} ${tx} ${end}`,
+            x: (x + tx) / 2 + bend * .75, y: (start + end) / 2,
+          };
+        } else {
+          const sx = x + (left ? -1 : 1) * a.width / 2;
+          const ex = tx + (left ? 1 : -1) * b.width / 2;
+          const cx = (sx + ex) / 2, cy = Math.max(14, (y + ty) / 2 - offset);
+          next[route.key] = {
+            path: `M ${sx} ${y} Q ${cx} ${cy} ${ex} ${ty}`,
+            x: cx, y: (y + 2 * cy + ty) / 4,
+          };
+        }
+      }
+      setWires(next);
     }
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(root); observer.observe(from); observer.observe(to);
-    root.querySelectorAll(".fleet-role-desk").forEach(desk => observer.observe(desk));
+    observer.observe(root);
+    root.querySelectorAll(".fleet-role-desk, .fleet-map-seat").forEach(el => observer.observe(el));
     return () => observer.disconnect();
-  }, [group.seats.map(s => s.id).join("|"), selection?.key]);
-
-  function routeList(routes: SeatHandoff[]) {
-    if (!routes.length) return null;
-    return <ul className="fleet-map-routes" aria-label="Outgoing message routes">
-      {routes.map(route => <li className="fleet-track" key={route.key} data-tone={route.historical ? "old" : "recent"}>
-        <button type="button" className="fleet-edge" data-from-seat={route.from.id} data-to-seat={route.to.id}
-          data-from-kind={route.from.kind} data-to-kind={route.to.kind} aria-pressed={selection?.key === route.key}
-          aria-label={`${direction(route)}, ${route.events.length} messages`} onClick={() => onRoute(route.key)}>
-          <span className="fleet-route-direction">{direction(route)}</span>
-          <span className="fleet-route-count" title="Message count">{route.events.length}</span>
-        </button>
-        <ol className="fleet-route-messages" aria-label={`Messages from ${endpointLabel(route.from)} to ${endpointLabel(route.to)}`}>
-          {route.events.map(event => <li key={eventKey(event)} data-message-key={eventKey(event)}>
-            <time dateTime={event.ts}>{formatClock(event.ts)}</time>
-            <p>{event.message || "(No message text)"}</p>
-          </li>)}
-        </ol>
-      </li>)}
-    </ul>;
-  }
+  }, [geometryKey]);
 
   return <div className="fleet-scene fleet-desk-map" ref={scene}>
-    {selection && curve && <svg className="fleet-wires" aria-hidden="true"><g style={{ color: "var(--cyan)" }}>
-      <path d={curve} /><circle className="fleet-route-bead" r="2.5" fill="currentColor">
-        <animateMotion path={curve} dur="3s" repeatCount="indefinite" /></circle></g></svg>}
+    <svg className="fleet-wires" aria-hidden="true">
+      {group.routes.map(route => {
+        const wire = wires[route.key];
+        if (!wire) return null;
+        const active = selection?.key === route.key;
+        return <g key={route.key} data-tone={route.historical ? "old" : "recent"} data-selected={active}>
+          <path className="fleet-wire-hit" d={wire.path} onClick={() => onRoute(route.key)} />
+          <path className="fleet-wire-stroke" d={wire.path} />
+          {active && <circle className="fleet-route-bead" r="2.5" fill="currentColor">
+            <animateMotion path={wire.path} dur="3s" repeatCount="indefinite" />
+          </circle>}
+        </g>;
+      })}
+    </svg>
+    {group.routes.map(route => {
+      const wire = wires[route.key];
+      if (!wire) return null;
+      const label = `${direction(route)} · ${route.events.length} ${route.events.length === 1 ? "message" : "messages"}`;
+      return <button type="button" className="fleet-edge fleet-wire-count" key={route.key}
+        style={{ left: wire.x, top: wire.y }}
+        data-from-seat={route.from.id} data-to-seat={route.to.id}
+        data-from-kind={route.from.kind} data-to-kind={route.to.kind} aria-pressed={selection?.key === route.key}
+        title={label} aria-label={label} onClick={() => onRoute(route.key)}>
+        {route.events.length}
+      </button>;
+    })}
     {desks.map(desk => {
       const seats = group.seats.filter(s => s.kind === "seat" && deskOf(s) === desk.key);
-      const sent = group.routes.filter(route => deskOf(route.from) === desk.key);
       const hasEndpoint = group.routes.some(r => deskOf(r.from) === desk.key || deskOf(r.to) === desk.key);
       if (!seats.length && !hasEndpoint && desk.key !== "verifier") return null;
       return <div className="fleet-role-desk" data-desk={desk.key} data-tone={desk.tone} key={desk.key}
         style={{ gridArea: desk.key }}>
         {desk.key === "verifier" && <div className="fleet-checker-disc" aria-hidden="true">VERIFY</div>}
         <div className="fleet-desk-kicker">{desk.name}</div>
-        {seats.map(seat => <Fragment key={seat.id}><button type="button" className="fleet-seat fleet-map-seat"
+        {seats.map(seat => <button key={seat.id} type="button" className="fleet-seat fleet-map-seat"
           data-seat-id={seat.id} data-seat-kind={seat.kind} data-seat-role={seat.role}
           data-seat-name={seat.label} data-seat-state={seat.status} aria-pressed={selectedSeat === seat.id}
           aria-label={`Show activity for ${seat.label}`} onClick={() => onSeat(seat.id)}>
           <strong><span aria-hidden="true" />{seat.label}</strong>
           <small title={seat.node || seatPhase(seat)}>{seatPhase(seat)}{seat.status === "working" && seat.node && ` · ${seat.node}`}</small>
-        </button>{routeList(sent.filter(route => route.from.id === seat.id))}</Fragment>)}
-        {routeList(sent.filter(route => !seats.some(seat => route.from.id === seat.id)))}
+        </button>)}
       </div>;
     })}
   </div>;
@@ -203,6 +237,23 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
                     onSeat={id => { setSelected(null); setSelectedSeat(selectedSeat === id ? null : id); }}
                     onRoute={openRoute} />}
 
+        {focus && group.routes.includes(focus) && <section ref={details} className="fleet-selection" aria-label="Selected handoff messages">
+          <div className="fleet-selection-title">
+            <div><span className="fleet-kicker">{instanceLabel(focus.instance)} · {focus.historical ? "History" : "Current route"}</span>
+              <strong>{direction(focus)}</strong></div>
+            <button type="button" className="fleet-history" onClick={() => setSelected(null)}>Close messages</button>
+          </div>
+          <ul>
+            {focus.events.map((event) => {
+              const href = runUrl(focus.instance, event.run_id);
+              return <li key={eventKey(event)}>
+                <time dateTime={event.ts}>{formatClock(event.ts)}</time>
+                <p>{event.message || "(No message text)"}</p>
+                {href && <a href={`${href}#handoffs`}>Open run ↗</a>}
+              </li>;
+            })}
+          </ul>
+        </section>}
                 </article>
               );
             })}
@@ -226,23 +277,7 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
               <p>{short(route.events[0].message, 180)}</p>
             </li>)}</ul>}
         </section>}
-        {focus && <section ref={details} className="fleet-selection" aria-label="Selected handoff messages">
-          <div className="fleet-selection-title">
-            <div><span className="fleet-kicker">{instanceLabel(focus.instance)} · {focus.historical ? "History" : "Current route"}</span>
-              <strong>{direction(focus)}</strong></div>
-            <button type="button" className="fleet-history" onClick={() => setSelected(null)}>Close messages</button>
-          </div>
-          <ul>
-            {focus.events.map((event) => {
-              const href = runUrl(focus.instance, event.run_id);
-              return <li key={eventKey(event)}>
-                <time dateTime={event.ts}>{formatClock(event.ts)}</time>
-                <p>{event.message || "(No message text)"}</p>
-                {href && <a href={`${href}#handoffs`}>Open run ↗</a>}
-              </li>;
-            })}
-          </ul>
-        </section>}
+
       </div>
     </section>
   );
