@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -208,7 +208,7 @@ class RsiWork(Base):
     acceptance: Mapped[str] = mapped_column(Text)
     priority: Mapped[int] = mapped_column(Integer)
     depends_on: Mapped[list] = mapped_column(JSON)
-    gate_accept: Mapped[bool] = mapped_column(Boolean, default=False)
+    gate_accept: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     blocker: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), default="pending")
     run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
