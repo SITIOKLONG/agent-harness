@@ -22,3 +22,28 @@ medium gate, red-team review, full regression gate, and publication approval
 still apply to the combined candidate. An integrated item is not a published
 item, and integration never merges into the default branch. The project-level
 pending queue still controls when a project task can start.
+
+## Two-project Supply smoke
+
+The existing builder pool sets a **shared builder cap per coordinator process**,
+not a cap per project or on verification. The project queue orders project
+tasks separately. Within a cooperative run, plan order is the dispatch order
+among eligible items, and Desk grants exclusive work-item leases.
+
+The example uses two builder slots and three disjoint scopes. Project A lists
+`A2.txt` first, but A2 needs A1's integrated change to `A1.txt`. While A1
+holds its lease and a builder slot, independent B1 writes `B1.txt` in project B
+and integrates using the other slot. Repeated A1 claims are rejected. A2
+requests no slot while blocked, then builds from A1's integrated commit.
+The smoke uses local Git worktrees and scripted builders and checks, with no
+model calls or publication.
+
+Run from the repository root in the project's Python environment:
+
+```sh
+smoke_dir=$(mktemp -d /tmp/swarm-supply.XXXXXX)
+BUILDER_SLOTS=2 DATABASE_URL="sqlite+aiosqlite:///$smoke_dir/swarm.db" \
+  RUNS_DIR="$smoke_dir/runs" PYTHONDONTWRITEBYTECODE=1 \
+  python -m pytest -p no:cacheprovider --basetemp="$smoke_dir/pytest" \
+  docs/test_supply_dispatch.py
+```
