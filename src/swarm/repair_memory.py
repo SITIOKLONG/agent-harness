@@ -79,8 +79,11 @@ async def recall(session, run) -> list[dict]:
             observed = snapshot.get("observation") or (failure.detail if failure else "")
             check = INFRASTRUCTURE.get(source.status)
         # Only attribute a change to the candidate if the worktree matches the gate.
-        attempt = next((n.detail for n in nodes if failure and failure.worktree and
-                        n.role == "builder" and n.status == "done" and n.worktree == failure.worktree), "")
+        gate = failure
+        if source.status == "merged":
+            gate = next((n for n in nodes if n.name == "verify:full" and n.status == "done"), None)
+        attempt = next((n.detail for n in nodes if gate and gate.worktree and
+                        n.role == "builder" and n.status == "done" and n.worktree == gate.worktree), "")
         if snapshot:
             attempt = snapshot.get("attempt", "")
         if attempt.lstrip().startswith(("{", "[")):

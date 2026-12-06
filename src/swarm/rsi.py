@@ -233,7 +233,7 @@ async def _loop(
                 proof["terminal_status"] = last.status
             outcome = await strategy.finish(key, chosen["key"], evidence_run, published, proof)
             if not published and policy and policy["status"] == "trial" and outcome != "pending":
-                await evolution.close_failed_trial(PROJECT, policy["id"], run_id, proof["failed_gates"])
+                await evolution.close_failed_trial(PROJECT, policy["id"], evidence_run, proof["failed_gates"])
         if (await campaign(key) or {}).get("status") == "stopping":
             await _update(key, status="stopped", note="Stopped. Published branches are unchanged.")
     except Exception:

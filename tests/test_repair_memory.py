@@ -91,3 +91,32 @@ async def test_legacy_outage_goes_to_lead_without_spending_builder_budget(monkey
         note, = await repair_memory.recall(session, retry)
     assert note["owner"] == "lead" and note["base"] == "base"
     assert note["observation"] == "provider unavailable" and "reviewer" in note["next_check"]
+
+
+@pytest.mark.asyncio
+async def test_independent_review_carries_candidate_and_requested_replay():
+    from swarm.models import RsiDecision
+
+    await init_db()
+    key = "repair-memory-acceptance"
+    async with Session.begin() as session:
+        session.add(RsiCampaign(id=key, goal="Preserve order"))
+        await session.flush()
+        await rsi_strategy.seed(session, key, "Preserve order", None, "pinned")
+    meta = {"rsi_id": key, "rsi_work": "campaign-goal", "base_ref": "pinned"}
+    run = await store.create_run(rsi.PROJECT, "Preserve order", metadata=meta)
+    await store.update_run(run.id, status="merged", cost={**meta, "published_ref": "revision"})
+    node = await store.add_node(run.id, "build#0.1", "builder", "selected")
+    await store.finish_node(node, "done", detail="Sorted the event stream")
+    node = await store.add_node(run.id, "verify:full", "verifier", "selected")
+    await store.finish_node(node, "done")
+    retry = await store.create_run(rsi.PROJECT, "Preserve order", metadata=meta)
+    async with Session.begin() as session:
+        assert await repair_memory.recall(session, retry) == []
+        session.add(RsiDecision(campaign_id=key, work_key=meta["rsi_work"], action="evidence_retry",
+                                reason="Ties were untested.", data={"run_id": run.id, "next_check": "Replay tied timestamps."}))
+    async with Session() as session:
+        note, = await repair_memory.recall(session, retry)
+    assert note["stage"] == "milestone acceptance" and note["attempt"] == "Sorted the event stream"
+    assert (note["base"], note["revision"]) == ("pinned", "revision")
+    assert note["observation"] == "Ties were untested." and note["next_check"] == "Replay tied timestamps."
