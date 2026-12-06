@@ -128,11 +128,11 @@ async def resume(key: str) -> dict:
     return await campaign(key)
 
 
-async def _in_round(campaign_id: str, iteration: int, status: str) -> str | None:
+async def _in_round(campaign_id: str, iteration: int, *statuses: str) -> Run | None:
     async with Session() as session:
         # Both Postgres and SQLite support SQLAlchemy's typed JSON accessors.
-        return await session.scalar(select(Run.id).where(
-            Run.project == PROJECT, Run.status == status,
+        return await session.scalar(select(Run).where(
+            Run.project == PROJECT, Run.status.in_(statuses),
             Run.cost["rsi_id"].as_string() == campaign_id,
             Run.cost["rsi_iteration"].as_integer() == iteration,
         ).order_by(Run.created_at.desc()).limit(1))
@@ -199,12 +199,16 @@ async def _loop(
             finally:
                 await pool.release(lead)
             await execute_run(run_id)
-            while waiting := await _in_round(key, iteration, "waiting_approval"):
-                if (await campaign(key) or {}).get("status") != "running":
+            # An external approval first claims the checkpoint (running), then publishes.
+            # Both states belong to this round, including approvals for a backtracked child.
+            while active := await _in_round(key, iteration, "waiting_approval", "running", "queued"):
+                if active.status == "waiting_approval" and (await campaign(key) or {}).get("status") != "running":
                     break
-                await _update(key, current_run=waiting, note="Waiting for run approval")
+                note = "Waiting for run approval" if active.status == "waiting_approval" else "Finishing the active run"
+                await _update(key, current_run=active.id, note=note)
                 await asyncio.sleep(2)
-            published = await _in_round(key, iteration, "merged")
+            merged = await _in_round(key, iteration, "merged")
+            published = merged.id if merged else None
             if published:
                 await _update(key, last_published=published)
             proof = await _gate_evidence(run_id, published)

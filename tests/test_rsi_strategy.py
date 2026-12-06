@@ -349,3 +349,54 @@ async def test_failed_learning_write_rolls_back_milestone_and_allows_replay(monk
     await strategy.resolve_evidence(key, "prove", run.id, assessment)
     assert (await strategy.view(key))["accepted_run"] == run.id
     assert [s["run_id"] for s in (await evolution.history(strategy.PROJECT))["samples"]].count(run.id) == 1
+
+
+@pytest.mark.asyncio
+async def test_rsi_waits_for_claimed_approval_before_deciding_to_retry(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from swarm import graph
+    from swarm.rsi_acceptance import Assessment
+
+    key = "publication-in-progress"
+    await seed(key, [work("prove")])
+    claimed, may_publish = asyncio.Event(), asyncio.Event()
+    approvals, attempts = [], []
+    update = rsi._update
+
+    async def observe(key, **fields):
+        await update(key, **fields)
+        if fields.get("note") == "Finishing the active run":
+            assert (await get_run(fields["current_run"])).status == "running"
+            may_publish.set()
+
+    class Checkpoint:
+        async def aget_state(self, *_):
+            return SimpleNamespace(next=("publish",))
+
+        async def ainvoke(self, _, config):
+            claimed.set()
+            await asyncio.wait_for(may_publish.wait(), timeout=6)
+            await mark_published(config["configurable"]["thread_id"], "test_objective")
+            return {"status": "merged"}
+
+    async def execute(run_id):
+        attempts.append(run_id)
+        assert len(attempts) == 1
+        await update_run(run_id, status="waiting_approval")
+        approvals.append(asyncio.create_task(graph.approve_run(run_id, True)))
+        await asyncio.wait_for(claimed.wait(), timeout=6)
+
+    async def assess(*_):
+        return Assessment(verdict="accept", reason="Confirmed the published work.", checks=["test_objective"])
+
+    monkeypatch.setattr(graph, "build_graph", lambda *_: Checkpoint())
+    monkeypatch.setattr(rsi, "_update", observe)
+    monkeypatch.setattr(rsi, "execute_run", execute)
+    monkeypatch.setattr(rsi.rsi_acceptance, "evaluate", assess)
+    monkeypatch.setattr(rsi.settings, "rsi_auto_evidence", True)
+    await rsi._loop(key, "prove", None, "pinned-base")
+    assert await asyncio.gather(*approvals) == ["merged"]
+    plan = await strategy.view(key)
+    assert plan["accepted_run"] == attempts[0] and (await rsi.campaign(key))["status"] == "completed"
+    assert all(d["action"] != "repair" for d in plan["decisions"])
