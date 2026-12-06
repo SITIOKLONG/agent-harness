@@ -25,9 +25,9 @@ async def test_ready_work_across_projects(tmp_path, monkeypatch):
     requests = []
     acquire = pool.acquire
 
-    async def record_request(role, run_id, node):
+    async def record_request(role, run_id, node, **assignment):
         requests.append(node)
-        return await acquire(role, run_id, node)
+        return await acquire(role, run_id, node, **assignment)
 
     async def build(_manifest, wt, spec, *_args, **_kwargs):
         key = spec.summary
