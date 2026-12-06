@@ -132,7 +132,7 @@ export function RunView({ runId }: { runId: string }) {
         <RunPipeline nodes={nodes} />
       </section>
 
-      <div className="grid two">
+      <div className="grid two" id="library-evidence">
         <section className="card">
           <div className="card-title">Metrics</div>
           {metrics ? (

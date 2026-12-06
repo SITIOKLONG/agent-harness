@@ -174,3 +174,19 @@ export type SelfReviewStatus = {
   timeout_s: number;
   model_call_budget: number;
 };
+
+export interface LibraryPage {
+  entries: {
+    run_id: string;
+    goal: string;
+    status: string;
+    reason: string | null;
+    revision: string | null;
+    parent_revision: string | null;
+    publication: string;
+    review: string | null;
+    validation: { stage: string | null; passed: boolean | null; score: number | null };
+    links: { run: string; parent: string | null; evidence: string; work_items: string | null; report: string | null };
+  }[];
+  next_offset: number | null;
+}

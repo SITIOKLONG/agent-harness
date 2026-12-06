@@ -3,9 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from typing import Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -18,6 +19,7 @@ from ..db import Session
 from ..desk import Desk
 from ..events import bus
 from ..graph import approve_run, execute_run, resume_desk_run
+from ..library import project_library
 from ..models import EventRow
 from ..profiles import ProfileError, list_manifests, load_manifest
 from ..store import (
@@ -251,6 +253,17 @@ async def runs(project: str | None = None, limit: int = 50):
 @router.get("/projects/{project}/lineage")
 async def lineage(project: str):
     return [r.model_dump() for r in await list_runs(project, limit=None)]
+
+
+@router.get("/projects/{project}/library")
+async def library(
+    project: str,
+    view: Literal["failed-approaches", "approved-bases", "verified"] = "failed-approaches",
+    q: str = Query(default="", max_length=160),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+):
+    return await project_library(project, view, q.strip(), limit, offset)
 
 
 @router.get("/runs/{run_id}/handoffs")

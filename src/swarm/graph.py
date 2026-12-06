@@ -254,6 +254,9 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
 
         candidates = await asyncio.gather(*(one(i) for i in range(n)))
         ok = [c for c in candidates if not c.get("error")]
+        if not ok:
+            await emit(node="build", role="builder", kind="status",
+                       message="blocked: all builder candidates failed")
         return {
             "candidates": list(candidates),
             "status": "built" if ok else "blocked",
@@ -368,10 +371,14 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         return "giveup"
 
     async def cooperate(state: SwarmState):
-        return await cooperative.run(
+        result = await cooperative.run(
             manifest, run_id, state, begin=begin, end=end, smoke=smoke_candidate,
             resume=resume_desk,
         )
+        if result.get("status") == "blocked":
+            await emit(node="cooperate", role="builder", kind="status",
+                       message=f"blocked: {result['error']}")
+        return result
 
     async def debug(state: SwarmState):
         attempt = state.get("attempt", 0) + 1
@@ -408,7 +415,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             role="verifier",
             kind="metric",
             message=f"medium: {'pass' if m.passed else 'fail'} score={m.score}",
-            data=m.model_dump(),
+            data={**m.model_dump(), "commit": w.get("integrated_commit")},
         )
         return {"m_medium": m.model_dump(), "status": "medium_ok" if m.passed else "medium_fail", "failure_stage": "medium"}
 
@@ -677,7 +684,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             node="prune",
             role="orchestrator",
             kind="status",
-            message=f"pruned: {state.get('error') or 'no improvement'}",
+            message=f"pruned: {state.get('error') or state.get('failure_stage') or 'no improvement'}",
         )
         return {"status": "pruned"}
 

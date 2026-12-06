@@ -1,4 +1,4 @@
-import type { AgentsData, Manifest, CampaignRoadmap, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
+import type { LibraryPage, AgentsData, Manifest, CampaignRoadmap, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
 import type { Ev } from "./types";
 import { isHandoff } from "./handoffs.ts";
 
@@ -14,6 +14,9 @@ export const api = {
     fetch(`/api/runs${project ? `?project=${encodeURIComponent(project)}` : ""}`).then(
       (r) => json<Run[]>(r),
     ),
+  library: (project: string, view: string, q: string, offset: number, signal: AbortSignal) =>
+    fetch(`/api/projects/${encodeURIComponent(project)}/library?${new URLSearchParams({ view, q, offset: String(offset) })}`,
+      { signal }).then((r) => json<LibraryPage>(r)),
   lineage: (project: string) =>
     fetch(`/api/projects/${encodeURIComponent(project)}/lineage`).then((r) => json<Run[]>(r)),
   projectQueue: (project: string, signal: AbortSignal) =>

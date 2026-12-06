@@ -82,6 +82,7 @@ export default function Project() {
         </div>
         <div className="hero-right">
           {project && <Pill status={project.enabled ? "enabled" : "disabled"} />}
+          <Link className="link" to={`/p/${encodeURIComponent(name)}/library`}>Results library</Link>
           <div className="badges">
             <span className="badge">{project?.backend ?? "—"}</span>
             <span className="badge">{project?.worktree ?? "—"}</span>

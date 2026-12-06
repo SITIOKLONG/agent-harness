@@ -260,3 +260,21 @@ The API service must have Node and npm on PATH for the self-profile frontend
 gate. Set `RSI_BASE_REF` to a reviewed Git ref to seed campaigns started without
 a selected parent. When starting from a different API or CLI process, events
 will not appear live in this dashboard.
+
+### Project results library
+
+Open **Results library** on a project page. Failed approaches lists blocked,
+pruned, and rejected runs, even when validation passed. Search by goal, run ID,
+revision, or recorded reason. Each entry links to the run and available evidence,
+including the parent run, Desk work items, and report when recorded. Uncommitted
+attempts may have no candidate revision.
+
+Approved bases lists Git publications from runs that completed the approval and
+publish path. An integrated candidate awaiting approval is not an approved base.
+Publication here records a commit on the isolated branch, not a merge to main,
+deployment, or campaign milestone acceptance.
+
+The read-only endpoint is `GET /api/projects/{project}/library`. Use `view`
+(`failed-approaches`, `approved-bases`, or `verified`), optional literal text
+`q`, and `limit` (1–50). Use the returned `next_offset` to fetch another page.
+Retrieval uses run and evidence records without reading conversation history.

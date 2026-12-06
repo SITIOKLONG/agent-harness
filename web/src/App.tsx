@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router-dom";
 import { api } from "./api";
+import Library from "./pages/Library";
 import Overview from "./pages/Overview";
 import Project from "./pages/Project";
 import RunDetail from "./pages/RunDetail";
@@ -39,6 +40,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/p/:name" element={<Project />} />
+            <Route path="/p/:name/library" element={<Library />} />
             <Route path="/r/:id" element={<RunDetail />} />
           </Routes>
         </main>
