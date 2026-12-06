@@ -1,4 +1,3 @@
-import { mergeFleetEvents } from "./fleetData";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AgentSlot } from "../types";
 import { eventKey, formatClock, runUrl, short, type FleetInstance } from "./fleetData";
@@ -40,7 +39,7 @@ const direction = ({ from, to }: SeatHandoff) => `${endpointLabel(from)} → ${e
 function seatPhase(seat: FleetSeat) {
   const actual = seat.kind === "seat";
   const working = actual && seat.status === "working";
-  return actual ? working ? "Working" : seat.status === "resting" ? "Available" : seat.status ?? "Status unknown"
+  return actual ? working ? "Working" : seat.status === "resting" ? "Resting" : seat.status ?? "Status unknown"
     : seat.kind === "recorded" ? "Recorded seat · status unknown"
       : seat.kind === "stage" ? "Stage · seat not recorded" : "Endpoint not recorded";
 }
@@ -51,7 +50,7 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
 }) {
   const scene = useRef<HTMLDivElement>(null);
   const [wires, setWires] = useState<Record<string, { path: string; x: number; y: number }>>({});
-  const geometryKey = JSON.stringify([group.seats.map(s => s.id), group.routes.map(r => r.key)]);
+  const geometryKey = JSON.stringify([group.seats.map(s => [s.id, s.status === "working"]), group.routes.map(r => r.key)]);
   const geometryRoutes = useRef(group.routes);
   useLayoutEffect(() => { geometryRoutes.current = group.routes; }, [group.routes]);
   useLayoutEffect(() => {
@@ -106,6 +105,18 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
     return () => observer.disconnect();
   }, [geometryKey]);
 
+  const namedSeats = group.seats.filter(seat => seat.kind === "seat");
+  const resting = namedSeats.filter(seat => seat.status !== "working");
+  function seatButton(seat: FleetSeat) {
+    return <button key={seat.id} type="button" className="fleet-seat fleet-map-seat"
+          data-seat-id={seat.id} data-seat-kind={seat.kind} data-seat-role={seat.role}
+          data-seat-name={seat.label} data-seat-state={seat.status} aria-pressed={selectedSeat === seat.id}
+          aria-label={`Show activity for ${seat.label}`} onClick={() => onSeat(seat.id)}>
+          <strong><span aria-hidden="true" />{seat.label}</strong>
+          <small title={seat.node || seatPhase(seat)}>{seatPhase(seat)}{seat.status === "working" && seat.node && ` · ${seat.node}`}</small>
+    </button>;
+  }
+
   return <div className="fleet-scene fleet-desk-map" ref={scene}>
     <svg className="fleet-wires" aria-hidden="true">
       {group.routes.map(route => {
@@ -134,22 +145,20 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
       </button>;
     })}
     {desks.map(desk => {
-      const seats = group.seats.filter(s => s.kind === "seat" && deskOf(s) === desk.key);
+      const seats = namedSeats.filter(s => s.status === "working" && deskOf(s) === desk.key);
       const hasEndpoint = group.routes.some(r => deskOf(r.from) === desk.key || deskOf(r.to) === desk.key);
       if (!seats.length && !hasEndpoint && desk.key !== "verifier") return null;
       return <div className="fleet-role-desk" data-desk={desk.key} data-tone={desk.tone} key={desk.key}
         style={{ gridArea: desk.key }}>
         {desk.key === "verifier" && <div className="fleet-checker-disc" aria-hidden="true">VERIFY</div>}
         <div className="fleet-desk-kicker">{desk.name}</div>
-        {seats.map(seat => <button key={seat.id} type="button" className="fleet-seat fleet-map-seat"
-          data-seat-id={seat.id} data-seat-kind={seat.kind} data-seat-role={seat.role}
-          data-seat-name={seat.label} data-seat-state={seat.status} aria-pressed={selectedSeat === seat.id}
-          aria-label={`Show activity for ${seat.label}`} onClick={() => onSeat(seat.id)}>
-          <strong><span aria-hidden="true" />{seat.label}</strong>
-          <small title={seat.node || seatPhase(seat)}>{seatPhase(seat)}{seat.status === "working" && seat.node && ` · ${seat.node}`}</small>
-        </button>)}
+        {seats.map(seatButton)}
       </div>;
     })}
+    {resting.length > 0 && <section className="fleet-resting" aria-label="Resting agents">
+      <h3>Resting <span>{resting.length}</span></h3>
+      <div className="fleet-resting-seats">{resting.map(seatButton)}</div>
+    </section>}
   </div>;
 }
 
@@ -160,16 +169,9 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
   const canvas = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLElement>(null);
   const uid = useId().replace(/[^a-z0-9]/gi, "");
-  const [includeHistory, setHistory] = useState<boolean | null>(null);
-  const lastRun = sectionId === "fleet-topology" && instances.length === 1 && !instances[0].active_runs?.length
-    ? mergeFleetEvents(instances[0].handoffs || [])[0]?.run_id : undefined;
-  const history = includeHistory ?? !!lastRun;
-  const displayed = includeHistory === null && lastRun ? instances.map(i => ({
-    ...i, handoffs: i.handoffs?.filter(e => e.run_id === lastRun),
-  })) : instances;
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedSeat, setSelectedSeat] = useState<string | null>(null);
-  const groups = fleetSeats(displayed, sharedSlots ?? sharedIdle, history);
+  const groups = fleetSeats(instances, sharedSlots ?? sharedIdle, false);
   const routes = groups.flatMap(group => group.routes);
   const focus = routes.find(({ key }) => key === selected);
   const seatGroup = groups.find(({ seats }) => seats.some(({ id }) => id === selectedSeat));
@@ -192,9 +194,6 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
     <section className="fleet-topology" id={sectionId} aria-labelledby={titleId}>
       <div className="fleet-bar">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" className="fleet-history" aria-pressed={history}
-          disabled={!instances.some(({ handoffs }) => handoffs?.length)}
-          onClick={() => { setHistory(!history); setSelected(null); setSelectedSeat(null); }}>{lastRun && includeHistory === null ? "Latest run · history" : "History"}</button>
       </div>
       <div ref={canvas} className="fleet-live-canvas" role="group" aria-label={canvasTitle}>
         <button type="button" className="fleet-expand" title="Toggle full screen" aria-label="Toggle full screen"
@@ -239,7 +238,7 @@ export function FleetGraph({ instances, status, sharedIdle = [], sharedSlots, ti
 
         {focus && group.routes.includes(focus) && <section ref={details} className="fleet-selection" aria-label="Selected handoff messages">
           <div className="fleet-selection-title">
-            <div><span className="fleet-kicker">{instanceLabel(focus.instance)} · {focus.historical ? "History" : "Current route"}</span>
+            <div><span className="fleet-kicker">{instanceLabel(focus.instance)} · Current route</span>
               <strong>{direction(focus)}</strong></div>
             <button type="button" className="fleet-history" onClick={() => setSelected(null)}>Close messages</button>
           </div>

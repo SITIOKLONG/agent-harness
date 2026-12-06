@@ -133,6 +133,9 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             })()""")
             await until(f"{wires} > 0")
             assert await js(f"!{detail}")
+            assert await js("document.querySelectorAll('.fleet-resting [data-seat-state=working]').length") == 0
+            assert await js("document.querySelectorAll('.fleet-role-desk [data-seat-state=working]').length") >= 2
+
             assert await js("""[...document.querySelectorAll('#fleet-topology .fleet-wire-count')]
               .every(button => {
                 const badge = button.getBoundingClientRect(), map = button.parentElement.getBoundingClientRect();
@@ -238,9 +241,9 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
         assert await js(f"""document.querySelectorAll('[data-instance="{ids[0]}"] .fleet-edge').length""") == original_counts["alpha"]
         state("approve_alpha")
         await until("document.querySelectorAll('.fleet-edge').length === 0")
-        await js("document.querySelector('.fleet-bar button').click()")
-        await until("document.querySelectorAll('.fleet-wires g[data-tone=old]').length > 3")
-        assert await js(wires) > 0
+        assert await js(wires) == 0
+        assert await js("document.querySelector('.fleet-bar button') === null")
+        assert await js("document.querySelectorAll('.fleet-resting [data-seat-kind=seat]').length") > 0
         state("restart_beta")
         await until(f"""document.querySelectorAll('[data-instance="{ids[1]}"] .fleet-edge').length >= {original_counts["beta"]}""")
         await call("Page.reload")

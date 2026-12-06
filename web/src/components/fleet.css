@@ -238,6 +238,11 @@
   position: absolute; z-index: 2; transform: translate(-50%, -50%); --route-color: var(--cyan);
   font: 600 10px var(--fleet-mono); padding: 2px 5px;
 }
+.fleet-resting { grid-column: 1 / -1; z-index: 1; width: 100%; border-top: 1px solid #35525b; padding-top: 12px; }
+.fleet-resting h3 { margin: 0 0 8px; color: var(--fleet-muted); font: 650 12px var(--fleet-mono); }
+.fleet-resting h3 span { font-weight: 400; }
+.fleet-resting-seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 7px; --seat-rgb: 162 190 206; }
+.fleet-page .fleet-resting-seats .fleet-map-seat { margin: 0; }
 .fleet-instance > .fleet-selection { margin-inline: 0; }
 .fleet-selection li p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fleet-project-graph { margin-top: .9rem; }
