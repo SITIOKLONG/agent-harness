@@ -215,7 +215,7 @@
 /* Original desk positions with a separate control for every named seat. */
 .fleet-page .fleet-desk-map {
   display: grid; align-items: center; justify-items: center;
-  grid-template-areas: "lead builder strategist" "verifier . red_team" "hub publisher writer";
+  grid-template-areas: "lead builder strategist" "verifier . red_team" "hub publisher writer" "resting resting resting";
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 26px 5%; padding: 25px 5%; min-height: 460px;
 }
@@ -238,7 +238,7 @@
   position: absolute; z-index: 2; transform: translate(-50%, -50%); --route-color: var(--cyan);
   font: 600 10px var(--fleet-mono); padding: 2px 5px;
 }
-.fleet-resting { grid-column: 1 / -1; z-index: 1; width: 100%; border-top: 1px solid #35525b; padding-top: 12px; }
+.fleet-resting { grid-area: resting; z-index: 1; width: 100%; border-top: 1px solid #35525b; padding-top: 12px; }
 .fleet-resting h3 { margin: 0 0 8px; color: var(--fleet-muted); font: 650 12px var(--fleet-mono); }
 .fleet-resting h3 span { font-weight: 400; }
 .fleet-resting-seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 7px; --seat-rgb: 162 190 206; }
