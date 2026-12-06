@@ -19,7 +19,7 @@ export function RunHandoffs({ events, project }: { events: Ev[]; project: string
           <ul className="reasons">
             {route.messages.map(message => <li key={message.id}>
               <strong>{String(message.data.topic ?? "")}</strong> {message.message}
-              {(message.data.from_slot || message.data.to_slot) && <small className="muted">
+              {Boolean(message.data.from_slot || message.data.to_slot) && <small className="muted">
                 {" "}({String(message.data.from_slot ?? route.from)} to {String(message.data.to_slot ?? route.to)})
               </small>}
             </li>)}
