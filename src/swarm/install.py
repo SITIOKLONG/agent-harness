@@ -104,6 +104,7 @@ def bootstrap(project: Path, upstream: str, port: int) -> Path:
         "RUNS_DIR": f"{INSTALL_DIR}/runs",
         "CODEX_HOME": f"{INSTALL_DIR}/codex",
         "BUILDER_BACKENDS": "mock",
+        "AUTO_APPROVE": "false",
         "DASHBOARD_PASSWORD": secrets.token_urlsafe(32),
         "FLEET_READ_TOKEN": secrets.token_urlsafe(32),
     }

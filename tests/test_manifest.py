@@ -21,3 +21,17 @@ def test_mud_is_disabled():
 def test_profiles_listed():
     names = {m.name for m in list_manifests()}
     assert {"mock", "mud"} <= names
+
+
+def test_self_changes_cannot_rewrite_acceptance_or_approval():
+    import pytest
+    from swarm.tools import guard
+
+    profile = load_manifest("agent-harness")
+    paths = ("src/swarm/rsi_acceptance.py", "src/swarm/graph.py", "src/swarm/config.py",
+             "src/swarm/roles/publisher.py", "src/swarm/tools/verify.py", "docs/test_release_fleet.py")
+    for path in paths:
+        with pytest.raises(guard.GuardError):
+            guard.check({}, {path: "change"}, allow=profile.allow, deny=profile.deny, protected=profile.protected)
+    changes = {"src/swarm/evolution.py": "candidate", "src/swarm/test_acceptance_trial.py": "proof"}
+    assert guard.check({}, changes, allow=profile.allow, deny=profile.deny, protected=profile.protected) == sorted(changes)

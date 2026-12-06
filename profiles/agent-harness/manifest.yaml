@@ -17,10 +17,7 @@ verify:
     "$SWARM_REPO/.venv/bin/python" -m pytest -q &&
     echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'
   full: >-
-    set -- tests;
-    for check in src/swarm/test_acceptance_*.py; do
-      if [ -f "$check" ]; then set -- "$@" "$check"; fi;
-    done;
+    set -- tests src/swarm/test_*.py docs/test_desk_v1.py docs/test_external_workers.py docs/test_supply_dispatch.py;
     env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=src
     "$SWARM_REPO/.venv/bin/python" -m pytest -q --junitxml "$SWARM_JUNIT_XML" "$@" &&
     (cd web && env -i PATH="$PATH" HOME="$HOME" npm ci --no-audit --no-fund &&
@@ -38,6 +35,24 @@ protected:
   - "profiles/**"
   - "pyproject.toml"
   - "AGENTS.md"
+  - "src/swarm/graph.py"
+  - "src/swarm/config.py"
+  - "src/swarm/benchmark.py"
+  - "src/swarm/rsi_acceptance.py"
+  - "src/swarm/rsi_strategy.py"
+  - "src/swarm/api/main.py"
+  - "src/swarm/profiles.py"
+  - "src/swarm/install.py"
+  - "src/swarm/api/routes.py"
+  - "src/swarm/roles/publisher.py"
+  - "src/swarm/tools/worktree.py"
+  - "src/swarm/test_project_install.py"
+  - "src/swarm/test_fleet_handoffs.py"
+  - "src/swarm/test_self_review.py"
+  - "src/swarm/test_library.py"
+  - "src/swarm/test_fresh_roles.py"
+  - "src/swarm/test_campaign_lead.py"
+  - "docs/test_*.py"
 tiers:
   smoke: {timeout_s: 60}
   medium: {timeout_s: 180}
