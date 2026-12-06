@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     app_name: str = "agent-harness"
     instance_id: str = ""
     fleet_read_token: str = ""
+    external_worker_tokens: dict[str, str] = {}
     host: str = "0.0.0.0"
     port: int = 8000
 

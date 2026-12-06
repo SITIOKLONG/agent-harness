@@ -139,3 +139,14 @@ class DeskItem(Base):
     verified_commit: Mapped[str | None] = mapped_column(String(64))
     commit: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[str] = mapped_column(String(1000), default="")
+
+
+class ExternalOrder(Base):
+    __tablename__ = "external_orders"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("desk_runs.run_id"), primary_key=True)
+    item_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    generation: Mapped[int] = mapped_column(Integer)
+    base: Mapped[str] = mapped_column(String(64))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    candidate: Mapped[dict | None] = mapped_column(JSON, nullable=True)

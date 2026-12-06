@@ -34,6 +34,7 @@ class Manifest(BaseModel):
     backtrack_limit: int = Field(default=0, ge=0, le=10)
     second_strategist: bool = False
     builder_mode: Literal["competitive", "cooperative"] = "competitive"
+    external_workers: bool = False
 
     def tier_timeout(self, tier: str) -> int:
         t = self.tiers.get(tier)

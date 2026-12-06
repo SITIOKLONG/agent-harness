@@ -19,6 +19,8 @@ from ..graph import close_checkpointer, init_checkpointer
 from ..rsi import recover_campaigns
 from ..store import recover_agents, recover_runs
 from .routes import router
+from .workers import PREFIX as WORKER_PREFIX
+from .workers import router as worker_router
 
 logging.basicConfig(level=settings.log_level.upper())
 
@@ -47,6 +49,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+app.include_router(worker_router)
 
 
 @app.middleware("http")
@@ -57,6 +60,8 @@ async def dashboard_auth(request: Request, call_next):
     and uptime checks can probe it. Browsers cache Basic credentials for the
     origin, so EventSource (SSE) keeps working after the first login.
     """
+    if request.url.path.startswith(WORKER_PREFIX + "/"):
+        return await call_next(request)  # The worker router checks its own scoped credential.
     if request.url.path == "/api/fleet/snapshot":
         if not settings.instance_id or not settings.fleet_read_token:
             return Response(status_code=404)

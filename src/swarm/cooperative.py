@@ -7,7 +7,7 @@ from contextlib import suppress
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from . import desk
+from . import desk, external
 from .agents import pool
 from .config import settings
 from .messages import handoff
@@ -102,7 +102,15 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
     items = {item.id: item for item in plan.items}
     indices = {item.id: i for i, item in enumerate(plan.items)}
     board = desk.Desk(run_id)
-    head = await board.initialize(original, {k: item.model_dump() for k, item in items.items()})
+    use_external = manifest.external_workers
+    if use_external and (not external.enabled() or manifest.backend != "local"):
+        raise ValueError("external workers require local verification and installation credentials")
+    specs = {k: item.model_dump() for k, item in items.items()}
+    if use_external:
+        for spec in specs.values():
+            spec["external_workers"] = True
+        await board.recover(orphaned=True, retry=resume)
+    head = await board.initialize(original, specs)
     integration_path = Path(settings.runs_dir).resolve() / run_id / "work-integration"
     branch = f"swarm/{run_id}-integration"
     if integration_path.exists():
@@ -120,7 +128,8 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
             or await _git(integration, "status", "--porcelain")):
         raise desk.Ambiguous("Integration worktree differs from durable Desk head")
 
-    await board.recover(orphaned=True, retry=resume)
+    if not use_external:
+        await board.recover(orphaned=True, retry=resume)
 
     async def heartbeat(key, generation):
         while True:
@@ -128,25 +137,30 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
             if not await board.change(key, generation, "renew"):
                 return
 
-    async def produce(item: WorkItem) -> None:
+    async def produce(item: WorkItem, submitted=None) -> None:
         name = f"build:{item.id}"
         index = indices[item.id]
         wt = pulse = None
         try:
-            slot = await pool.acquire("builder", run_id, name)
+            slot = None if submitted else await pool.acquire("builder", run_id, name)
             outcome = "done"
             nid = None
             try:
-                owner, agent_id = slot.name, slot.agent_id
-                claim = await board.claim(item.id, owner)
-                if not claim:
-                    return
-                row, base = claim
+                if submitted:
+                    row, owner, agent_id = submitted, submitted["owner"], None
+                else:
+                    owner, agent_id = slot.name, slot.agent_id
+                    claim = await board.claim(item.id, owner)
+                    if not claim:
+                        return
+                    row, base = claim
                 generation = row["generation"]
                 pulse = asyncio.create_task(heartbeat(item.id, generation))
+                if submitted:
+                    base, files = await external.candidate(board, item.id, generation)
                 wt = await worktree.create(manifest, run_id, f"-item-{item.id}-{generation}", base)
                 nid = await begin(name, "builder", wt.path)
-                before = guard.snapshot(wt.path)
+                before = None if submitted else guard.snapshot(wt.path)
                 await handoff(run_id, source["node"], name, "work_item", item.summary,
                               from_slot=source.get("slot"), to_slot=owner,
                               from_agent_id=source.get("agent_id"), to_agent_id=agent_id,
@@ -159,9 +173,14 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
                 spec = TaskSpec(goal=item.summary, summary=item.summary, focus_files=item.scope,
                                 hints=[f"Project goal: {plan.goal}", item.acceptance,
                                        "Modify only the exact paths in FOCUS. Do not commit."])
-                result = await coding.build(manifest, wt, spec, None, run_id, 0, variant=index)
                 scope = dict(allow=manifest.allow, deny=manifest.deny, protected=manifest.protected)
-                guard.check(before, guard.snapshot(wt.path), **scope)
+                if submitted:
+                    external.materialize(wt.path, files)
+                    summary = f"External candidate for {item.id}"
+                else:
+                    result = await coding.build(manifest, wt, spec, None, run_id, 0, variant=index)
+                    summary = result.summary
+                    guard.check(before, guard.snapshot(wt.path), **scope)
                 branch = (await _git(wt, "symbolic-ref", "--short", "HEAD")).strip()
                 if branch != wt.branch or await worktree.resolve_commit(wt.path) != base:
                     raise guard.GuardError("builder changed its assigned branch or base commit")
@@ -177,7 +196,7 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
                     raise ValueError("builder made no committable changes")
                 await _git(wt, "commit", "-m", f"swarm: work item {item.id}")
                 commit = await worktree.resolve_commit(wt.path)
-                await end(nid, name, "builder", "done", detail=result.summary)
+                await end(nid, name, "builder", "done", detail=summary)
                 outcome = "done"
             except Exception as exc:
                 outcome = "blocked" if isinstance(exc, guard.GuardError) else "failed"
@@ -188,16 +207,17 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
                 await board.change(item.id, generation, "release", failure=(outcome, exc))
                 return
             finally:
-                await pool.release(slot, outcome)
+                if slot:
+                    await pool.release(slot, outcome)
 
             # Verification is part of this item's pipeline, not a batch graph edge.
-            row = await board.change(item.id, generation, "verify")
+            row = await board.change(item.id, generation, "renew" if submitted else "verify")
             if not row:
                 return
             try:
                 candidate = await smoke({"worktree": wt.path, "index": index, "source": name,
                                          "slot": owner, "agent_id": agent_id,
-                                         "summary": result.summary, "work_item": row,
+                                         "summary": summary, "work_item": row,
                                          "commit": commit}, 0)
             except Exception as exc:
                 await board.change(item.id, generation, "release", failure=("failed", exc))
@@ -222,16 +242,23 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
                 await worktree.remove(wt)
 
     active: dict[asyncio.Task, WorkItem] = {}
+    deadline = asyncio.get_running_loop().time() + settings.run_budget_s
+    timed_out = False
     async with asyncio.TaskGroup() as group:
         while True:
             statuses = await board.items()
+            if use_external:
+                for item in plan.items:
+                    row = statuses[item.id]
+                    if row["status"] == "verifying" and item not in active.values():
+                        active[group.create_task(produce(item, row))] = item
             pending = [item for item in plan.items if statuses[item.id]["status"] == "pending"
                        and item not in active.values()]
             for item in pending:
                 deps = [statuses[dep]["status"] for dep in item.depends_on]
                 if any(s in desk.FAILED for s in deps):
                     await board.claim(item.id, "")  # Atomically records a blocked prerequisite.
-                elif all(s == "integrated" for s in deps) and not any(
+                elif not use_external and all(s == "integrated" for s in deps) and not any(
                     _overlap(a.scope, item.scope) for a in active.values()
                 ):
                     active[group.create_task(produce(item))] = item
@@ -239,14 +266,28 @@ async def _run(manifest, run_id, state, begin, end, smoke, resume, lock_fd):
                 if any(any(statuses[d]["status"] in desk.FAILED for d in item.depends_on)
                        for item in pending):
                     continue
+                if use_external and (pending or any(
+                    row["status"] == "building" for row in statuses.values()
+                )):
+                    if asyncio.get_running_loop().time() >= deadline:
+                        timed_out = True
+                        break
+                    await asyncio.sleep(0.25)
+                    continue
                 break
-            finished, _ = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+            finished, _ = await asyncio.wait(
+                active, return_when=asyncio.FIRST_COMPLETED, timeout=0.25 if use_external else None,
+            )
             for task in finished:
                 del active[task]
 
+    if timed_out:
+        raise desk.Interrupted("external work did not finish before the run budget")
     await board.recover()
     statuses = await board.items()
-    if any(row["status"] == "interrupted" for row in statuses.values()):
+    if any(row["status"] == "interrupted" or (
+        use_external and row["status"] in {"pending", "building"}
+    ) for row in statuses.values()):
         raise desk.Interrupted("Desk item interrupted. Explicit resume required")
     head = await board.head()
     if not await matches_commit(integration.path, head):
