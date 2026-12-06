@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .install import INSTALL_DIR
 
 
 class Settings(BaseSettings):
@@ -11,6 +14,8 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "agent-harness"
+    instance_id: str = ""
+    fleet_read_token: str = ""
     host: str = "0.0.0.0"
     port: int = 8000
 
@@ -68,6 +73,14 @@ class Settings(BaseSettings):
     run_budget_s: int = 3600
     log_level: str = "INFO"
 
+    @classmethod
+    def settings_customise_sources(
+        cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings,
+    ):
+        if Path(INSTALL_DIR).is_dir():
+            return init_settings, dotenv_settings
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
+
     @property
     def cors_list(self) -> list[str]:
         return [x.strip() for x in self.cors_origins.split(",") if x.strip()]
@@ -75,7 +88,14 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    result = Settings()
+    if Path(INSTALL_DIR).is_dir():
+        if not result.instance_id or not result.dashboard_password or not result.fleet_read_token:
+            raise ValueError("incomplete installation .env")
+        result.profiles_dir = str(Path(INSTALL_DIR, "profiles").resolve())
+        if result.codex_home:
+            result.codex_home = str(Path(result.codex_home).resolve())
+    return result
 
 
 settings = get_settings()

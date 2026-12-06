@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -56,6 +57,13 @@ async def dashboard_auth(request: Request, call_next):
     and uptime checks can probe it. Browsers cache Basic credentials for the
     origin, so EventSource (SSE) keeps working after the first login.
     """
+    if request.url.path == "/api/fleet/snapshot":
+        if not settings.instance_id or not settings.fleet_read_token:
+            return Response(status_code=404)
+        expected = f"Bearer {settings.fleet_read_token}".encode()
+        if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected):
+            return Response(status_code=401)
+        return await call_next(request)
     if not settings.dashboard_password or request.url.path == "/api/health":
         return await call_next(request)
 

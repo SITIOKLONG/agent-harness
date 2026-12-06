@@ -113,3 +113,6 @@ curl -X POST localhost:8000/api/runs \
 
 Watch the pipeline in the dashboard. If the red team blocks everything, your metrics are
 probably too weak — fix the verifier, not the prompt.
+
+For a separate service, queue, and dashboard per Git repository, see
+[One harness per project](INDEPENDENT_INSTALLS.md).

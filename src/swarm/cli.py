@@ -3,8 +3,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-
-from .config import settings
+import subprocess
+from pathlib import Path
 
 
 async def _run(project: str, goal: str) -> int:
@@ -31,10 +31,34 @@ def main() -> int:
 
     sub.add_parser("serve", help="start the API + dashboard")
     sub.add_parser("info", help="list profiles")
+    install = sub.add_parser("bootstrap", help="install an independent harness in a Git project")
+    install.add_argument("project", type=Path)
+    install.add_argument("--upstream", required=True)
+    install.add_argument("--port", required=True, type=int)
+    fleet = sub.add_parser("fleet", help="read a Fleet registry and print instance snapshots")
+    fleet.add_argument("registry", type=Path)
     audit = sub.add_parser("audit-handoffs", help="inspect persisted handoff ownership (read-only)")
     audit.add_argument("--run-id", help="limit the audit to one claimed run")
 
     args = parser.parse_args()
+
+    if args.cmd == "bootstrap":
+        from .install import bootstrap
+
+        try:
+            print(bootstrap(args.project, args.upstream, args.port))
+        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+            parser.error(str(exc))
+        return 0
+
+    if args.cmd == "fleet":
+        from .fleet import read_fleet
+
+        try:
+            print(json.dumps(asyncio.run(read_fleet(args.registry)), indent=2))
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        return 0
 
     if args.cmd == "run":
         return asyncio.run(_run(args.project, args.goal))
@@ -47,6 +71,8 @@ def main() -> int:
 
     if args.cmd == "serve":
         import uvicorn
+
+        from .config import settings
 
         uvicorn.run(
             "swarm.api.main:app",

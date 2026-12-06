@@ -101,6 +101,22 @@ async def health():
     return {"ok": True, "app": settings.app_name}
 
 
+@router.get("/fleet/snapshot")
+async def fleet_snapshot():
+    async with Session() as session:
+        latest = select(EventRow).order_by(EventRow.id.desc()).limit(50)
+        activity = [_event(row) for row in await session.scalars(latest)]
+        handoffs = [_event(row) for row in await session.scalars(
+            latest.where(EventRow.kind == "handoff")
+        )]
+    return {
+        "instance_id": settings.instance_id,
+        "health": await health(),
+        "activity": activity,
+        "handoffs": handoffs,
+    }
+
+
 @router.get("/projects")
 async def projects():
     out = []

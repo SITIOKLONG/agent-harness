@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from .config import settings
+from .install import INSTALL_DIR
 from .schemas import Manifest
 
 
@@ -19,12 +20,21 @@ def profiles_dir() -> Path:
 def load_manifest(name: str) -> Manifest:
     if "/" in name or ".." in name:
         raise ProfileError(f"invalid profile name: {name}")
+    installed = Path(INSTALL_DIR).is_dir()
+    if installed and name != "project":
+        raise ProfileError(f"profile not found: {name}")
     base = profiles_dir() / name
     for candidate in (base / "manifest.yaml", base / "manifest.yml"):
         if candidate.exists():
             data = yaml.safe_load(candidate.read_text()) or {}
             data.setdefault("name", name)
-            return Manifest(**data)
+            manifest = Manifest(**data)
+            if installed:
+                root = Path.cwd().parent
+                if (manifest.name != "project" or manifest.repo != str(root)
+                        or manifest.worktree != "git" or manifest.backend != "local"):
+                    raise ProfileError("installation profile must target its parent Git repository")
+            return manifest
     raise ProfileError(f"profile not found: {name}")
 
 
