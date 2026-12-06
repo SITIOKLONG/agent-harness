@@ -106,8 +106,12 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             return value
 
         async def shot(name):
-            png = await call("Page.captureScreenshot", format="png")
+            await call("Page.bringToFront")
+            png = await call("Page.captureScreenshot", format="png", optimizeForSpeed=True)
             (evidence / name).write_bytes(base64.b64decode(png["data"]))
+
+        wires = "document.querySelectorAll('.fleet-wires g > path').length"
+        detail = "document.querySelector('[aria-label=\"Selected handoff messages\"]')"
 
         auth = base64.b64encode(f"admin:{password}".encode()).decode()
         await call("Network.enable")
@@ -119,9 +123,29 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             await until("""document.querySelectorAll('#fleet-topology button[data-seat-role="builder"][data-seat-state="working"]').length === 2""")
             assert await js("document.querySelectorAll('#fleet-topology [aria-label=\"Fleet topology canvas\"]').length") == 1
             assert await js("document.querySelectorAll('.fleet-live-canvas').length") == 1
+            assert await js("""(() => {
+              const map = document.querySelector('#fleet-topology .fleet-desk-map');
+              const desk = name => map.querySelector(`[data-desk="${name}"]`).getBoundingClientRect();
+              const lead=desk('lead'), build=desk('builder'), strategy=desk('strategist'), checker=desk('verifier');
+              return lead.right < build.left && build.right < strategy.left && checker.top > lead.top
+                && map.querySelector('.fleet-checker-disc').textContent.trim() === 'VERIFY'
+                && map.querySelectorAll('.fleet-map-message').length === 1;
+            })()""")
+            await until("!!document.querySelector('#fleet-topology .fleet-map-message')")
+            assert await js(wires) == 0
+            assert not await js("document.querySelector('#fleet-topology .fleet-map-routes').open")
+            await shot("project-default-layout.png")
+
+            await js("document.querySelector('#fleet-topology .fleet-map-message').click()")
+            await until(f"!!{detail}")
+            assert await js(f"{detail}.querySelector('li p').textContent") in {e["message"] for e in working}
+            await until(f"{wires} === 1")
+            await shot("project-one-handoff.png")
+            await js(f"{detail}.querySelector('button').click()")
+            assert await js(wires) == 0
+            await js("document.querySelector('#fleet-topology .fleet-map-routes summary').click()")
+            assert await js("document.querySelector('#fleet-topology .fleet-map-routes').open")
             for event in working:
-                to_slot = event["data"]["to_slot"]
-                from_slot = event["data"]["from_slot"]
                 endpoints = json.dumps([event["data"]["from_seat_id"], event["data"]["to_seat_id"]])
                 route = f"""[...document.querySelectorAll('#fleet-topology .fleet-edge')].find(edge => {{
                     const [from, to] = {endpoints};
@@ -130,10 +154,11 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
                     return a[0] === 'seat' && b[0] === 'seat' && a[2] === from && b[2] === to;
                  }})"""
                 await until(f"!!({route})")
+                assert await js(f"({route}).getClientRects().length") == 1
                 await js(f"({route}).click()")
-                detail = "document.querySelector('[aria-label=\"Selected handoff messages\"]')"
                 assert await js(f"{detail}.querySelector('p').textContent") == event["message"]
                 assert (await js(f"{detail}.querySelector('a').href")).endswith(f"/r/{RUN}#handoffs")
+                await until(f"{wires} === 1")
             seat = """document.querySelector('#fleet-topology button[data-seat-name="builder-2"]')"""
             await js(f"{seat}.click()")
             assert await js("""document.querySelector('[aria-label="Selected seat activity"] strong').textContent.includes('builder-2')""")
@@ -150,11 +175,26 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
                   a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
             })()""")
             await shot("project-individual-seats-narrow.png")
+
+            # Follow an actual message from the selected seat and use browser Back.
+            await js("""document.querySelector('[aria-label="Selected seat activity"] .fleet-seat-traffic button').click()""")
+            assert (await js(f"{detail}.querySelector('a').href")).endswith(f"/r/{RUN}#handoffs")
+            await js(f"{detail}.querySelector('a').click()")
+            await until(f"location.pathname === '/r/{RUN}' && location.hash === '#handoffs' && !!document.querySelector('#handoffs')")
+            nav = await call("Page.getNavigationHistory")
+            previous = nav["entries"][nav["currentIndex"] - 1]
+            assert previous["url"].endswith("/p/project#fleet-topology")
+            await call("Page.navigateToHistoryEntry", entryId=previous["id"])
+            await until("location.hash === '#fleet-topology' && !!document.querySelector('#fleet-topology .fleet-desk-map')")
+            assert await js("document.querySelectorAll('.fleet-live-canvas').length") == 1
             return
 
         await call("Page.navigate", url=url + "/fleet")
         await until("document.querySelectorAll('.fleet-instance .fleet-edge').length >= 6")
         assert await js("document.querySelectorAll('[aria-label=\"Fleet topology canvas\"]').length") == 1
+        assert await js(wires) == 0
+        assert await js("document.querySelectorAll('.fleet-map-message').length") == 2
+        assert await js("document.querySelectorAll('.fleet-map-routes[open]').length") == 0
         ids = await js("[...document.querySelectorAll('[data-instance]')].map(x => x.dataset.instance)")
         assert ids == [row["instance_id"] for row in rows]
 
@@ -165,6 +205,7 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             event, = [e for e in row["handoffs"] if
                       e["data"]["from_agent"] == "verify:smoke#0.2" and
                       e["data"]["to_agent"] == "integrate:child"]
+            await js(f"document.querySelector({selector}).querySelector('.fleet-map-routes summary').click()")
             edge = f"""[...document.querySelector({selector}).querySelectorAll('.fleet-edge')]
                 .find(e => e.innerText.includes('verify:smoke#0.2 [stage] → integrate:child [stage]'))"""
             assert await js(f"({edge})?.innerText.trim()") == "verify:smoke#0.2 [stage] → integrate:child [stage] · 1"
@@ -173,11 +214,12 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
                 .map(el => el.dataset.seatName)""")
             assert sorted(actual) == sorted(slot["name"] for slot in row["slots"])
             original_counts[name] = await js(f"document.querySelector({selector}).querySelectorAll('.fleet-edge').length")
+            assert await js(f"({edge}).getClientRects().length") == 1
             await js(f"({edge}).click()")
-            detail = 'document.querySelector(\'[aria-label="Selected handoff messages"]\')'
             assert await js(f"{detail}.querySelector('li p').textContent") == event["message"] == f"{name} child"
             assert await js(f"{detail}.querySelector('li a').href") == f'{row["dashboard_url"]}r/{RUN}#handoffs'
             assert await js(f"{detail}.querySelectorAll('li').length") == 1
+            assert await js(wires) <= 1
         await shot("fleet-desktop.png")
         await call("Emulation.setDeviceMetricsOverride", width=390, height=844,
                    deviceScaleFactor=1, mobile=False)
@@ -202,11 +244,15 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
         await until("document.querySelectorAll('.fleet-edge').length === 0")
         await js("document.querySelector('.fleet-bar button').click()")
         await until("document.querySelectorAll('.fleet-track[data-tone=old]').length > 3")
+        assert await js(wires) == 0
+        assert await js("document.querySelector('.fleet-map-message small').textContent.trim()") == "Last recorded handoff"
         state("restart_beta")
         await until(f"""document.querySelectorAll('[data-instance="{ids[1]}"] .fleet-edge').length >= {original_counts["beta"]}""")
         await call("Page.reload")
         await until(f"document.querySelectorAll('.fleet-edge').length >= {original_counts['beta']}")
         assert await js("document.querySelectorAll('.fleet-track[data-tone=old]').length") == 0
+        assert await js(wires) == 0
+        assert await js("document.querySelectorAll('.fleet-map-routes[open]').length") == 0
 
 
 def test_release_fleet(tmp_path):
