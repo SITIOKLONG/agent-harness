@@ -29,6 +29,8 @@ class IndependentFinding(BaseModel):
 
 class Assessment(IndependentFinding):
     patch_digest: str = ""
+    reviewed_revision: str | None = None
+    reviewed_base_ref: str | None = None
     proof_profile: list[focused_proof.FocusedCase] = Field(default_factory=list)
     red_advisory: dict | None = None
 
@@ -117,4 +119,4 @@ async def evaluate(work: dict, candidate_id: str) -> Assessment:
     validated = {key: value for key, value in result.model_dump().items()
                  if key in IndependentFinding.model_fields and key != "irrelevant_checks"}
     return Assessment(**validated, patch_digest=digest, proof_profile=profile, irrelevant_checks=irrelevant,
-                      red_advisory=advisory)
+                      red_advisory=advisory, reviewed_revision=revision, reviewed_base_ref=base)

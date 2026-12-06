@@ -18,7 +18,10 @@ class Settings(BaseSettings):
     instance_id: str = ""
     fleet_read_token: str = ""
     fleet_registry: Path | None = None
+    learning_replay_dir: Path | None = None
     external_worker_tokens: dict[str, str] = {}
+    host_release_ref: str = ""
+    host_deployment_token_sha256: str = ""
     host: str = "0.0.0.0"
     port: int = 8000
 

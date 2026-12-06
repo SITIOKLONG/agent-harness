@@ -20,6 +20,8 @@ from ..desk import recover_orphans
 from ..graph import close_checkpointer, init_checkpointer
 from ..rsi import recover_campaigns
 from ..store import recover_agents, recover_runs
+from ..deployment_control import MaintenanceBusy, wake_after_expiry
+from . import host_deployments
 from .routes import router
 from .workers import PREFIX as WORKER_PREFIX
 from .workers import router as worker_router
@@ -41,6 +43,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(task)
         for task in (
             self_review.tick() if configured else None,
+            wake_after_expiry() if settings.host_deployment_token_sha256 else None,
             watch_evolution() if configured and settings.rsi_policy_evolution else None,
         ) if task is not None
     ]
@@ -63,6 +66,13 @@ app.add_middleware(
 )
 app.include_router(router)
 app.include_router(worker_router)
+app.include_router(host_deployments.router)
+
+
+@app.exception_handler(MaintenanceBusy)
+async def deployment_busy(_request, exc):
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
 @app.middleware("http")
@@ -73,6 +83,8 @@ async def dashboard_auth(request: Request, call_next):
     and uptime checks can probe it. Browsers cache Basic credentials for the
     origin, so EventSource (SSE) keeps working after the first login.
     """
+    if request.url.path.startswith(host_deployments.PREFIX + "/"):
+        return await call_next(request)  # Dedicated host authentication on the router.
     if request.url.path.startswith(WORKER_PREFIX + "/"):
         return await call_next(request)  # The worker router checks its own scoped credential.
     if request.url.path == "/api/fleet/snapshot":
@@ -98,6 +110,9 @@ async def dashboard_auth(request: Request, call_next):
         status_code=401,
         headers={"WWW-Authenticate": 'Basic realm="agent-harness"'},
     )
+
+if settings.learning_replay_dir and settings.learning_replay_dir.is_dir():
+    app.mount("/assets/learning-replay", StaticFiles(directory=settings.learning_replay_dir), name="learning-replay")
 
 _dist = Path("web/dist")
 if _dist.exists():

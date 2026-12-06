@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 from . import evolution, rsi_acceptance
 from . import rsi_strategy as strategy, task_queue
 from .agents import pool
+from .deployment_control import admit
 from .config import settings
 from .db import Session, lock_project
 from .events import bus
@@ -81,6 +82,7 @@ async def _has_active(session) -> bool:
 
 async def start(
     goal: str, parent_id: str | None = None, milestones: list[strategy.WorkDraft] | None = None,
+    *, followup_revision: str | None = None,
 ) -> dict:
     manifest = load_manifest(PROJECT)
     if not manifest.enabled or manifest.worktree != "git":
@@ -91,7 +93,15 @@ async def start(
             raise ValueError("Select a published agent-harness run")
     base = await resolve_commit(manifest.repo or "", settings.rsi_base_ref) if not parent_id else None
     async with _start, Session() as session:
+        await admit(session)
         await lock_project(session, PROJECT)
+        if followup_revision:
+            from .release_followup import ReleaseFollowup
+            if not parent_id or parent.cost.get("published_ref") != followup_revision:
+                raise ValueError("Release follow-up requires its exact published parent")
+            existing = await session.get(ReleaseFollowup, parent_id)
+            if existing:
+                return _view(await session.get(RsiCampaign, existing.campaign_id))
         if parent_id and parent.cost.get("rsi_id") and not await session.scalar(
             select(RsiWork.key).where(RsiWork.run_id == parent_id, RsiWork.status == "accepted")
         ):
@@ -102,6 +112,8 @@ async def start(
         session.add(RsiCampaign(id=key, goal=goal[:4000], last_published=parent_id,
                                 note="Planning a roadmap from the campaign objective" if not milestones else ""))
         await session.flush()
+        if followup_revision:
+            session.add(ReleaseFollowup(run_id=parent_id, revision=followup_revision, campaign_id=key))
         if milestones:
             await strategy.seed(session, key, goal[:4000], parent_id, base, milestones)
         await session.commit()
@@ -111,6 +123,7 @@ async def start(
 
 async def resume(key: str) -> dict:
     async with _start, Session() as session:
+        await admit(session)
         await lock_project(session, PROJECT)
         latest = await session.scalar(
             select(RsiCampaign).order_by(RsiCampaign.created_at.desc()).limit(1).with_for_update()

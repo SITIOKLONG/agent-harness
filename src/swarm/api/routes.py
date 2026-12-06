@@ -34,8 +34,10 @@ from ..store import (
     list_runs,
     update_run,
 )
+from .project_deployments import router as project_deployments_router
 
 router = APIRouter(prefix="/api")
+router.include_router(project_deployments_router)
 
 
 class NewRun(BaseModel):
@@ -158,7 +160,7 @@ async def rollback_evolution(project: str, policy_id: int):
 
 @router.get("/health")
 async def health():
-    return {"ok": True, "app": settings.app_name}
+    return {"ok": True, "app": settings.app_name, **({"release_ref": settings.host_release_ref} if settings.host_release_ref else {})}
 
 
 @router.get("/fleet/snapshot")

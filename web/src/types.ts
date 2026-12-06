@@ -266,3 +266,54 @@ export type PolicyEvolution = {
   policies: EvolutionPolicy[];
   samples: EvolutionSample[];
 };
+
+export type DeploymentCandidate = {
+  run_id: string;
+  revision: string;
+  base_ref?: string | null;
+  accepted_checks: string[];
+  accepted_evidence?: {
+    campaign_id?: string;
+    milestone_key?: string;
+    decision_id?: number;
+  } | null;
+};
+
+export type DeploymentActivation = {
+  version: 1;
+  project: string;
+  run_id: string;
+  revision: string;
+  base_ref: string;
+  evidence_sha256: string;
+  state: "approved" | "staged" | "activating" | "active" | "rolled_back" | "failed";
+  updated_at: string;
+};
+
+export type DeploymentFollowUp = {
+  campaign_id?: string | null;
+  run_id?: string | null;
+  status: string;
+  revision?: string | null;
+  result_revision?: string | null;
+  work_status?: string | null;
+  checks?: string[];
+};
+
+export type DeploymentRequest = DeploymentCandidate & {
+  version: 1;
+  project: string;
+  eligible: boolean;
+  state: "awaiting_host_approval";
+  requested_at: string;
+  follow_up_goal?: string | null;
+  activation?: DeploymentActivation | null;
+  followup?: DeploymentFollowUp | null;
+};
+
+export type Deployments = {
+  version: 1;
+  requests: DeploymentRequest[];
+  eligible_runs?: DeploymentCandidate[];
+  live_revision?: string | null;
+};

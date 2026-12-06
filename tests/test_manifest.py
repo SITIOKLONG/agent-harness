@@ -30,6 +30,9 @@ def test_self_changes_cannot_rewrite_acceptance_or_approval():
     profile = load_manifest("agent-harness")
     paths = ("src/swarm/rsi_acceptance.py", "src/swarm/graph.py", "src/swarm/config.py",
              "src/swarm/roles/publisher.py", "src/swarm/tools/verify.py", "docs/test_release_fleet.py")
+    paths += ("src/swarm/deployment_control.py", "src/swarm/api/host_deployments.py",
+              "src/swarm/release_followup.py", "src/swarm/deployment_requests.py",
+              "src/swarm/api/project_deployments.py", "scripts/deploy_harness.py")
     for path in paths:
         with pytest.raises(guard.GuardError):
             guard.check({}, {path: "change"}, allow=profile.allow, deny=profile.deny, protected=profile.protected)

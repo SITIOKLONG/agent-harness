@@ -17,7 +17,7 @@ const DESKS = [
 const anchor = [
   [140, 105], [680, 103], [390, 105], [270, 300], [746, 303], [500, 460], [760, 460], [120, 460],
 ] as const;
-const linkColors = ["#99742e", "#4b70a0", "#4c6eac", "#6d8c48", "#b66047", "#838044", "#78788f", "#757b74"] as const;
+const linkColors = ["#efbb71", "#9dd2ff", "#66e3f2", "#8de9ca", "#f08084", "#dfc584", "#a8bfd3", "#94abb7"] as const;
 const sx = (x: number) => `${x / 9.5}%`;
 const sy = (y: number) => `${y / 5.4}%`;
 
@@ -27,10 +27,16 @@ function pathFor(from: number, to: number, index: number) {
   if (from === to) {
     x1 -= 28; y1 += 19; x2 += 28; y2 += 19;
   }
-  const bow = from === to ? 98 + index * 11 : (index % 2 === 0 ? 1 : -1) * (36 + Math.floor(index / 2) * 12);
+  const sameBand = Math.abs(y1 - y2) < 32;
+  // Leave distinct room for the three live route labels between adjacent desks.
+  const offset = from === to ? 55 + index * 6 : sameBand
+    ? (index % 2 === 0 ? 1 : -1) * (index % 2 === 0 ? 54 : 38) + (index === 2 ? 49 : 0)
+    : (index % 2 === 0 ? 1 : -1) * (20 + Math.floor(index / 2) * 9);
   const x = (x1 + x2) / 2;
-  const y = (y1 + y2) / 2 + bow;
-  return { d: `M ${x1} ${y1} Q ${x} ${y} ${x2} ${y2}`, left: sx(x), top: sy((y1 + 2*y + y2)/4) };
+  const center = (y1 + y2) / 2;
+  const label = Math.max(27, Math.min(515, center + offset));
+  const y = label * 2 - center;
+  return { d: `M ${x1} ${y1} Q ${x} ${y} ${x2} ${y2}`, left: sx(x), top: sy(label) };
 }
 
 function lane(value: string) {
@@ -194,7 +200,7 @@ export function FleetGraph({ instances, status, sharedIdle = [] }: {
                         onClick={() => setSelected(focus?.key === route.key ? null : route.key)}>
                         <span className="fleet-badge">{direction(route)} · {route.events.length}</span>
                       </button>
-                      {preview && <div className="fleet-wire-preview"><span aria-hidden="true">↳</span> {preview}</div>}
+                      {preview && <div className="fleet-wire-preview" aria-hidden="true">↳ {preview}</div>}
                     </div>;
                   })}
                   {!!instance.work_orders?.length && <div className="fleet-orders">

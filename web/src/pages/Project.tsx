@@ -1,4 +1,5 @@
 import { CampaignRoadmap } from "../components/CampaignRoadmap";
+import { DeploymentPanel } from "../components/DeploymentPanel";
 import { EvolutionPanel } from "../components/EvolutionPanel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -88,6 +89,7 @@ export default function Project() {
         <div className="hero-right">
           {project && <Pill status={project.enabled ? "enabled" : "disabled"} />}
           <Link className="link" to={`/p/${encodeURIComponent(name)}/library`}>Results library</Link>
+          {project && selfProject && <Link className="link" to="#deployment">Deployments</Link>}
           <div className="badges">
             <span className="badge">{project?.backend ?? "—"}</span>
             <span className="badge">{project?.worktree ?? "—"}</span>
@@ -101,6 +103,7 @@ export default function Project() {
       {project && <EvolutionPanel project={name} lead={agents.data?.slots.find((slot) =>
         slot.role === "lead" && slot.status === "working" &&
         (runs.data?.some((run) => run.id === slot.run_id) || (selfProject && slot.node === "lead:plan")))} />}
+      {project && selfProject && <DeploymentPanel key={name} project={name} />}
       <ProjectQueue key={name} project={name} enabled={!!project?.enabled} />
 
       {selfProject && <SelfReview key={name} project={name} />}

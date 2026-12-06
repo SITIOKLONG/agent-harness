@@ -101,7 +101,7 @@ export function RunView({ runId }: { runId: string }) {
     <div className="run-view">
       <div className="run-head card">
         <div>
-          <div className="eyebrow">{run.project}</div>
+          <div className="eyebrow"><Link className="link" to={`/p/${encodeURIComponent(run.project)}`}>{run.project} ↗</Link></div>
           <h2>{run.goal || "(no goal)"}</h2>
           <div className="muted mono">run {run.id} · {new Date(run.created_at).toLocaleString()}</div>
         </div>

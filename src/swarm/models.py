@@ -228,6 +228,18 @@ class RsiDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class DeploymentRequest(Base):
+    """A frozen request for a host operator, never an activation authorization."""
+
+    __tablename__ = "deployment_requests"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    project: Mapped[str] = mapped_column(String(120), index=True)
+    revision: Mapped[str] = mapped_column(String(40))
+    request: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
 class EvolutionSample(Base):
     __tablename__ = "evolution_samples"
 

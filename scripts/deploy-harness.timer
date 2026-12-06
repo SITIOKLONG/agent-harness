@@ -1,0 +1,11 @@
+[Unit]
+Description=Look for host-approved agent-harness releases
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+Unit=deploy-harness.service
+
+[Install]
+WantedBy=timers.target

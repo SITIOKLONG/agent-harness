@@ -1,5 +1,5 @@
 import type { PolicyEvolution, LibraryPage, AgentsData, Manifest, CampaignRoadmap, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
-import type { Ev, FleetSnapshot } from "./types";
+import type { DeploymentRequest, Deployments, Ev, FleetSnapshot } from "./types";
 import { isHandoff } from "./handoffs.ts";
 
 async function json<T>(res: Response): Promise<T> {
@@ -7,7 +7,35 @@ async function json<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
+export const deploymentPath = (project: string, runId?: string) =>
+  `/api/projects/${encodeURIComponent(project)}/deployment-requests${runId ? `/${encodeURIComponent(runId)}` : ""}`;
+
+export class DeploymentApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function deploymentResponse<T>(response: Response): Promise<T> {
+  if (response.ok) return response.json() as Promise<T>;
+  const body = await response.json().catch(() => null);
+  throw new DeploymentApiError(response.status, typeof body?.detail === "string"
+    ? body.detail : `The deployment API returned HTTP ${response.status}.`);
+}
+
 export const api = {
+  releaseHealth: (signal: AbortSignal) => fetch("/api/health", { signal, cache: "no-store" })
+    .then((r) => json<{ ok: boolean; release_ref?: string | null }>(r)),
+  deployments: (project: string, signal: AbortSignal) =>
+    fetch(deploymentPath(project), { signal, cache: "no-store" }).then(deploymentResponse<Deployments>),
+  requestDeployment: (project: string, runId: string, revision: string, followUpGoal?: string) =>
+    fetch(deploymentPath(project), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run_id: runId, revision, ...(followUpGoal ? { follow_up_goal: followUpGoal } : {}) }),
+    }).then(deploymentResponse<DeploymentRequest>),
   evolution: (project: string, runId?: string) => fetch(`/api/projects/${encodeURIComponent(project)}/evolution${runId ? `?${new URLSearchParams({ run_id: runId })}` : ""}`)
     .then((r) => json<PolicyEvolution>(r)),
   rollbackPolicy: (project: string, id: number) =>

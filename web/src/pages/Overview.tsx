@@ -60,9 +60,9 @@ export default function Overview() {
     <div className="fleet-page">
       <header className="fleet-page-header">
         <div>
-          <div className="fleet-kicker">Operations / fleet</div>
+          <div className="fleet-kicker">Agent operations</div>
           <h1>Live fleet viewer</h1>
-          <p>Follow the agents doing the work, the checks deciding what counts, and the messages between them.</p>
+          <p>Active runs, verification, and messages between agents.</p>
         </div>
         <div className="fleet-live-note">
           <span data-live={!fleet.isError && (local ? connected : !fleet.isPending)} /> {status}

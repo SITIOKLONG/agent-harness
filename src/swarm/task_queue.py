@@ -8,6 +8,7 @@ import uuid
 from sqlalchemy import or_, select, update
 
 from . import evolution, rsi_strategy
+from .deployment_control import dispatch_paused
 from .config import settings
 from .db import Session, lock_project
 from .graph import approve_run, execute_run
@@ -64,6 +65,8 @@ async def claim_campaign(key: str) -> tuple[str, dict] | None:
     """Dispatch only the Lead's eligible work, using the project queue claim lock."""
     project = rsi_strategy.PROJECT
     async with Session.begin() as session:
+        if await dispatch_paused(session):
+            return None
         await lock_project(session, project)
         campaign = await rsi_strategy._campaign(session, key)
         if campaign.status != "running":
@@ -108,6 +111,7 @@ async def advance(
     project = manifest.name
     run_id = task_id = None
     async with Session.begin() as session:
+        maintenance = await dispatch_paused(session)
         await lock_project(session, project)
         if add is not None:
             task = QueueTask(project=project, goal=add[0], priority=add[1])
@@ -133,7 +137,7 @@ async def advance(
                 task.skipped = True
                 return task_id
             finding.released = True
-        if not manifest.enabled or any(
+        if maintenance or not manifest.enabled or any(
             _status(task, run, manifest) in {"running", "blocked"} for task, run in rows
         ):
             return task_id
@@ -192,6 +196,11 @@ async def recover() -> None:
             await session.execute(update(Run).where(
                 Run.status == "waiting_approval", Run.id.in_(select(QueueTask.run_id)),
             ).values(status="interrupted"))
+    await resume_pending()
+
+
+async def resume_pending() -> None:
+    async with Session() as session:
         projects = (await session.scalars(select(QueueTask.project).distinct())).all()
     for project in projects:
         try:

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select, update
 
+from .deployment_control import admit
 from .db import Session
 from .models import AgentRow, EventRow, NodeRun, Run, VerdictRow
 from .schemas import RunInfo, Stats
@@ -29,6 +30,7 @@ async def create_run(
     run_id: str | None = None, metadata: dict | None = None,
 ) -> RunInfo:
     async with Session() as session:
+        await admit(session)
         run = Run(id=run_id or uuid.uuid4().hex[:12], project=project, goal=goal,
                   parent_id=parent_id, cost=metadata or {})
         session.add(run)

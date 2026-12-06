@@ -11,6 +11,7 @@ from sqlalchemy import update
 
 from . import benchmark, cooperative, desk, rsi_strategy, self_review
 from .agents import pool
+from .deployment_control import admit
 from .config import settings
 from .db import Session
 from .events import bus
@@ -914,6 +915,7 @@ async def approve_run(run_id: str, approved: bool = True) -> str:
     # The checkpoint only supplies evidence to resume. The database claim is
     # shared by direct and queue approvals so neither caller can approve twice.
     async with Session.begin() as session:
+        await admit(session)
         result = await session.execute(update(Run).where(
             Run.id == run_id, Run.status == "waiting_approval",
         ).values(status="running"))
@@ -947,6 +949,7 @@ async def resume_desk_run(run_id: str) -> str:
     if checkpoint.next != ("cooperate",):
         raise ValueError("No resumable cooperative checkpoint")
     async with Session.begin() as session:
+        await admit(session)
         result = await session.execute(update(Run).where(
             Run.id == run_id, Run.status == run.status,
         ).values(status="running"))

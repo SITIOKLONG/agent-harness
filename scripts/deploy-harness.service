@@ -1,0 +1,13 @@
+[Unit]
+Description=Activate an explicitly approved agent-harness release
+After=network-online.target swarm-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=14min
+ExecStart=/usr/local/sbin/harness-release tick

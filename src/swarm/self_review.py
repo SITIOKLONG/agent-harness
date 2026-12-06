@@ -11,6 +11,7 @@ from sqlalchemy import func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from .deployment_control import dispatch_paused
 from .config import settings
 from .db import Session, lock_project
 from .desk import LEASE_SECONDS
@@ -79,6 +80,8 @@ async def _lock(session, now: float) -> SelfReviewSchedule:
 
 async def _claim() -> Claim | None:
     async with Session.begin() as session:
+        if await dispatch_paused(session):
+            return None
         schedule = await _lock(session, time())
         now = time()
         if schedule.active_key:
