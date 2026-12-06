@@ -63,7 +63,8 @@ Adjust the paths and the metric extraction to the actual scripts; the contract i
 Set `enabled: true` in `profiles/mud/manifest.yaml` and make sure:
 
 - `docker compose up -d postgres` on AGX;
-- `.env` has `WORKER_URL=http://10.243.196.235:9000` and the shared token;
+- `.env` has `WORKER_URL=http://127.0.0.1:19000` and the shared token;
+- the SSH tunnel `127.0.0.1:19000 -> rl-ip:9000` is running (see `infra/DEPLOY.md`);
 - the MUD repo is a git repo (the profile uses `worktree: git`);
 - `.swarm/` is committed and protected.
 

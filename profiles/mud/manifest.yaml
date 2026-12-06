@@ -4,7 +4,7 @@ description: 6-axis foot-mud model fitting on rl-ip (real profile, disabled by d
 repo: /home/dataset/jacksit/mud/mud_ws
 worktree: git
 backend: worker
-worker_url: http://10.243.196.235:9000
+worker_url: http://127.0.0.1:19000
 verify:
   smoke: bash .swarm/verify.sh smoke
   medium: bash .swarm/verify.sh medium

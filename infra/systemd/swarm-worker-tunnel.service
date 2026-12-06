@@ -1,0 +1,15 @@
+[Unit]
+Description=SSH tunnel from AGX to the rl-ip GPU worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ethenj
+Group=ethenj
+ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -L 127.0.0.1:19000:127.0.0.1:9000 rl@143.89.46.69
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

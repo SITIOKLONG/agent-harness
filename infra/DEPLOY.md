@@ -6,7 +6,12 @@
 #   BUILDER_BACKEND=codex
 #   CODEX_BIN=/usr/local/bin/codex-vpn
 #   DEEPSEEK_API_KEY=...
-#   WORKER_URL=http://10.243.196.235:9000
+#   WORKER_URL=http://127.0.0.1:19000
+#
+# The AGX -> rl-ip port 9000 is blocked by rl-ip's firewall, so the control
+# plane reaches the worker through an SSH tunnel:
+#   ssh -N -L 127.0.0.1:19000:127.0.0.1:9000 rl@143.89.46.69
+# Install infra/systemd/swarm-worker-tunnel.service to keep it alive.
 #
 # Then:
 #   docker compose up -d postgres
