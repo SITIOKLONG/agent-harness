@@ -434,6 +434,8 @@ async def resolve_evidence(key: str, work: str, candidate_id: str, assessment) -
                 coverage_miss=assessment.defect == "missing_proof" and row.evidence.get("full_gate_passed") is True,
                 checks=list(row.evidence.get("verified_checks") or []), baseline_approved=baseline == "approve",
                 reason=assessment.reason, patch_digest=assessment.patch_digest, lead_trial=candidate.cost.get("lead_policy"),
+                profile=assessment.proof_profile, irrelevant=assessment.irrelevant_checks,
+                accepted_checks=checks,
             )
         events = [evolution.decision_event(candidate_id, policy) for policy in policies]
         for event in events:
