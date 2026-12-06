@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { FleetGraph } from "../components/FleetGraph";
 import { ACTIVE, eventKey, eventTime, formatClock, isFleetHandoff, localInstances, mergeFleetEvents, readFleet, runUrl, short } from "../components/fleetData";
+import { policyEvent, policyName, policyRole } from "../components/policyData";
 import { useEventStream } from "../hooks";
 import "../components/fleet.css";
 
@@ -42,6 +43,11 @@ export default function Overview() {
     .filter((event) => event.kind === "metric" && event.role === "verifier" && typeof event.data.passed === "boolean")
     .map((event) => ({ event, instance })))
     .sort((left, right) => eventTime(right.event.ts) - eventTime(left.event.ts)).slice(0, 9);
+  const policyDecisions = online.flatMap((instance) => mergeFleetEvents(instance.activity ?? []).flatMap((event) => {
+    const policy = policyEvent(event);
+    return policy ? [{ event, instance, policy }] : [];
+  })).sort((a, b) => eventTime(b.event.ts) - eventTime(a.event.ts) || (b.event.id ?? 0) - (a.event.id ?? 0))
+    .slice(0, 6);
   const freshness = fleet.dataUpdatedAt ? formatClock(new Date(fleet.dataUpdatedAt).toISOString()) : null;
   const status = fleet.isError ? "Registry reconnecting" : fleet.isPending ? "Connecting" :
     local ? connected ? "Live" : "Stream reconnecting" : "Polling registry";
@@ -113,6 +119,28 @@ export default function Overview() {
         </ul> : <p className="fleet-empty">No recent checker results in this view.</p>}
       </section>
       </div>
+      {!!policyDecisions.length && <section className="fleet-section fleet-policy-section" aria-labelledby="fleet-policies">
+        <div className="fleet-section-heading">
+          <div><div className="fleet-kicker">Learning record</div><h2 id="fleet-policies">Policy decisions</h2></div>
+          <span className="fleet-section-note">Recorded states at decision time</span>
+        </div>
+        <ol className="fleet-hub-list">
+          {policyDecisions.map(({ event, instance, policy }) => {
+            const href = runUrl(instance, event.run_id);
+            return <li key={JSON.stringify([instance.instance_id, eventKey(event)])}>
+              <div className="fleet-hub-meta">
+                <span>{instance.label || instance.instance_id}</span>
+                <time dateTime={event.ts}>{formatClock(event.ts)}</time>
+              </div>
+              <div>
+                <strong>{policyRole(policy.role)} · {policy.status === "trial" ? "Trial, not promoted" : policy.status.replace(/_/g, " ")}</strong>
+                <p>{policyName(policy.rule)}</p>
+              </div>
+              {href && <a href={`${href}#policy-evidence`}>Open evidence ↗</a>}
+            </li>;
+          })}
+        </ol>
+      </section>}
       <div className="fleet-overview-columns">
         <section className="fleet-section" aria-labelledby="fleet-projects">
           <div className="fleet-section-heading"><div><div className="fleet-kicker">This server</div>

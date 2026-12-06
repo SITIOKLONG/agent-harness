@@ -140,6 +140,7 @@ export type RsiCampaign = {
   current_run: string | null;
   last_published: string | null;
   note: string;
+  auto_evidence?: boolean;
 };
 
 export type CampaignRoadmap = {
@@ -156,7 +157,14 @@ export type CampaignRoadmap = {
     run_id: string | null;
     evidence: { report?: string; reported_run?: string; full_gate_passed?: boolean };
   }[];
-  decisions: { id: number; action: string; reason: string; work_key: string | null }[];
+  decisions: {
+    id: number;
+    action: string;
+    reason: string;
+    work_key: string | null;
+    created_at?: string;
+    data?: { run_id?: string; checks?: string[]; next_check?: string };
+  }[];
 };
 
 export type QueueTask = {
@@ -206,25 +214,50 @@ export interface LibraryPage {
   next_offset: number | null;
 }
 
+export type EvolutionPolicy = {
+  id: number;
+  role: string;
+  scope: string;
+  rule: string;
+  status: string;
+  evidence: {
+    discovered_on?: string;
+    held_out?: string[];
+    baseline_misses?: number;
+    candidate_misses?: number;
+    false_blocks?: number;
+    incumbent_failures?: string[];
+    criterion?: string;
+    positive_canary?: string;
+    canary_run?: string;
+    canary_accepted?: boolean;
+    checks?: string[];
+    failed_gates?: string[];
+    experiment?: {
+      source: string;
+      method: string;
+      hypothesis: string;
+      expected_observation: string;
+      registered_on: string;
+    };
+    observations?: { run_id: string; reason: string }[];
+  };
+};
+
+export type EvolutionSample = {
+  run_id: string;
+  scope: string;
+  outcome: string;
+  reason: string;
+  focused: boolean;
+  baseline_approved?: boolean;
+  lead_trial?: number | null;
+  patch_digest?: string;
+};
+
 export type PolicyEvolution = {
   enabled: boolean;
   audit: { checked_at: string; checked_items: number; findings: { key: string; reason: string }[] } | null;
-  policies: {
-    id: number;
-    role: string;
-    scope: string;
-    rule: string;
-    status: string;
-    evidence: {
-      discovered_on?: string;
-      held_out?: string[];
-      baseline_misses?: number;
-      candidate_misses?: number;
-      false_blocks?: number;
-      incumbent_failures?: string[];
-      canary_run?: string;
-      canary_accepted?: boolean;
-    };
-  }[];
-  samples: { run_id: string; scope: string; outcome: string; reason: string; focused: boolean }[];
+  policies: EvolutionPolicy[];
+  samples: EvolutionSample[];
 };

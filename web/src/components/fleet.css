@@ -206,3 +206,4 @@ body:has(.fleet-page) .nav a:hover { color: #243361; border-color: #d6dae5; back
   .fleet-page .fleet-current-order { flex-basis: 100%; margin-inline-start: 0; text-align: left; }
   .fleet-page .fleet-scroll::before { content: "Scroll across to see all roles"; position: sticky; left: 12px; display: block; width: max-content; margin-top: 10px; font-size: 11px; color: var(--fleet-muted); }
 }
+.fleet-policy-section { margin: 16px 0; }

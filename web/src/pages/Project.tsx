@@ -2,7 +2,7 @@ import { CampaignRoadmap } from "../components/CampaignRoadmap";
 import { EvolutionPanel } from "../components/EvolutionPanel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { Pill } from "../components/Pill";
@@ -14,6 +14,7 @@ import { RunView } from "../components/RunView";
 
 export default function Project() {
   const { name = "" } = useParams();
+  const { hash } = useLocation();
   const qc = useQueryClient();
   const [goal, setGoal] = useState("");
   const [parentId, setParentId] = useState("");
@@ -42,6 +43,9 @@ export default function Project() {
   }, [runs.data, selected]);
 
   useEffect(() => { setSelected(null); setParentId(""); setFollow(true); }, [name]);
+  useEffect(() => {
+    if (project && hash === "#policy-evolution") document.getElementById("policy-evolution")?.scrollIntoView();
+  }, [hash, project]);
 
   const liveRun = selfProject ? (runs.data ?? []).find((run) =>
     run.cost.rsi_id === campaign.data?.id && run.cost.rsi_iteration === campaign.data?.iteration &&
@@ -94,7 +98,9 @@ export default function Project() {
       </section>
 
       <ProjectSwarm key={name} project={name} runs={runs.data ?? []} agents={agents.data} />
-      {project && <section className="card"><EvolutionPanel project={name} /></section>}
+      {project && <EvolutionPanel project={name} lead={agents.data?.slots.find((slot) =>
+        slot.role === "lead" && slot.status === "working" &&
+        (runs.data?.some((run) => run.id === slot.run_id) || (selfProject && slot.node === "lead:plan")))} />}
       <ProjectQueue key={name} project={name} enabled={!!project?.enabled} />
 
       {selfProject && <SelfReview key={name} project={name} />}

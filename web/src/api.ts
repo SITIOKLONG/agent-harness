@@ -8,7 +8,7 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export const api = {
-  evolution: (project: string) => fetch(`/api/projects/${encodeURIComponent(project)}/evolution`)
+  evolution: (project: string, runId?: string) => fetch(`/api/projects/${encodeURIComponent(project)}/evolution${runId ? `?${new URLSearchParams({ run_id: runId })}` : ""}`)
     .then((r) => json<PolicyEvolution>(r)),
   rollbackPolicy: (project: string, id: number) =>
     fetch(`/api/projects/${encodeURIComponent(project)}/evolution/${id}/rollback`, { method: "POST" })

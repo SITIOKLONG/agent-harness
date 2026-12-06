@@ -1319,6 +1319,11 @@ textarea:focus-visible {
 .campaign-roadmap { margin: 1rem 0; }
 .campaign-workstreams { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem; }
 .campaign-workstream { border-top: 1px solid var(--border); padding: .65rem 0; }
+.campaign-decisions { margin: 1rem 0 .5rem; font-size: .78rem; overflow-wrap: anywhere; }
+.campaign-decisions summary { cursor: pointer; width: fit-content; }
+.campaign-decisions ol { padding-left: 1.35rem; }
+.campaign-decisions li { margin: .65rem 0; }
+.campaign-decisions p { margin: .25rem 0; }
 @media (max-width: 700px) {
   .campaign-workstreams { grid-template-columns: minmax(0, 1fr); }
 }

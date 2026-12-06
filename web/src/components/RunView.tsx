@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useEventStream, mergeEvents } from "../hooks";
 import type { Metrics, NodeRun } from "../types";
 import { EventFeed } from "./EventFeed";
 import { MessageGraph } from "./MessageGraph";
 import { Pill } from "./Pill";
+import { RecordedOutcome } from "./PolicyEvidence";
 import { RunPipeline } from "./RunPipeline";
+import { policyEvent, policyName, policyRole, sourceRuns } from "./policyData";
 
 function pickMetrics(nodes: NodeRun[]): Metrics | null {
   for (const name of ["verify:full", "verify:medium", "verify:smoke"]) {
@@ -18,6 +21,7 @@ function pickMetrics(nodes: NodeRun[]): Metrics | null {
 
 export function RunView({ runId }: { runId: string }) {
   const qc = useQueryClient();
+  const { hash } = useLocation();
   const [steer, setSteer] = useState("");
   const q = useQuery({
     queryKey: ["run", runId],
@@ -40,8 +44,26 @@ export function RunView({ runId }: { runId: string }) {
   const runEvents = events.filter((ev) => ev.run_id === runId);
   const directed = mergeEvents(handoffs.data ?? [], runEvents.filter((ev) => ev.kind === "handoff"));
   const stream = mergeEvents(history.data ?? [], runEvents);
+  const project = q.data?.run.project;
+  const evolution = useQuery({
+    queryKey: ["evolution", project, runId],
+    queryFn: () => api.evolution(project!, runId),
+    enabled: !!project && hash === "#policy-evidence",
+  });
+  const sample = evolution.data?.samples.find((row) => row.run_id === runId);
+  const decisions = stream.flatMap((event) => {
+    const policy = policyEvent(event);
+    return policy ? [{ event, policy }] : [];
+  }).reverse();
+  const referencedPolicies = evolution.data?.policies.filter((policy) =>
+    sourceRuns(policy).some(({ ids }) => ids.includes(runId))) ?? [];
+  const showPolicyEvidence = hash === "#policy-evidence" || decisions.length > 0;
+  const runLoaded = !!q.data;
 
   useEffect(() => setSteer(""), [runId]);
+  useEffect(() => {
+    if (runLoaded && hash === "#policy-evidence") document.getElementById("policy-evidence")?.scrollIntoView();
+  }, [hash, runId, runLoaded]);
 
   const steerM = useMutation({
     mutationFn: () => api.steer(runId, steer),
@@ -98,6 +120,27 @@ export function RunView({ runId }: { runId: string }) {
           )}
         </div>
       </div>
+
+      {showPolicyEvidence && <section className="policy-panel" id="policy-evidence" aria-labelledby="run-policy-title">
+        <h2 id="run-policy-title">Policy evidence</h2>
+        {sample && <RecordedOutcome sample={sample} />}
+        {decisions.length > 0 && <>
+          <span className="policy-label">Recorded at decision time</span>
+          <ol className="policy-activity">{decisions.map(({ event, policy }) =>
+            <li key={event.id ?? `${event.ts}-${policy.id}`}>
+              {policyRole(policy.role)} · <strong>{policy.status === "trial" ? "trial, not promoted" : policy.status.replace(/_/g, " ")}</strong>
+              {" · "}{policyName(policy.rule)}
+            </li>)}</ol>
+        </>}
+        {referencedPolicies.length > 0 && <ul className="policy-activity">{referencedPolicies.map((policy) =>
+          <li key={policy.id}><Link to={`/p/${encodeURIComponent(run.project)}#policy-evolution`}>
+            Current history for {policyRole(policy.role)} · Policy {policy.id} ↗
+          </Link></li>)}</ul>}
+        {!sample && !decisions.length && <p className="small muted">
+          {history.isPending || evolution.isFetching ? "Loading evidence…" : "No learning outcome is recorded for this run."}
+        </p>}
+        {evolution.error && <p className="err small">{String(evolution.error)}</p>}
+      </section>}
 
       <section className="card">
         <div className="card-title">
