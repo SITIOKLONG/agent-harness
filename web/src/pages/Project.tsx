@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
 import { Pill } from "../components/Pill";
+import { ProjectSwarm } from "../components/ProjectSwarm";
 import { RunTree } from "../components/RunTree";
 import { RunView } from "../components/RunView";
 
@@ -30,6 +31,7 @@ export default function Project() {
     queryFn: () => api.lineage(name),
     refetchInterval: 4000,
   });
+  const agents = useQuery({ queryKey: ["agents"], queryFn: api.agents, refetchInterval: 3000 });
 
   useEffect(() => {
     if (!selected && runs.data?.length) setSelected(runs.data[0].id);
@@ -85,6 +87,8 @@ export default function Project() {
           </div>
         </div>
       </section>
+
+      <ProjectSwarm project={name} runs={runs.data ?? []} agents={agents.data} />
 
       {selfProject && (
         <section className="card rsi-control" aria-label="Continuous improvement">

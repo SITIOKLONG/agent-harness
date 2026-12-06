@@ -34,11 +34,11 @@ export function FleetGraph({
 }) {
   const nodes: Node<DeskData>[] = [
     { id: "verifier", type: "desk", position: { x: 280, y: 190 }, data: { title: "VERIFIER", sub: `${merged} accepted`, kind: "verifier" } },
-    { id: "strategy", type: "desk", position: { x: 10, y: 30 }, data: { title: "Strategy", sub: "1 strategist" } },
-    { id: "builders", type: "desk", position: { x: 10, y: 330 }, data: { title: "Builders", sub: `${buildersWorking}/${builderSlots} working` } },
-    { id: "red", type: "desk", position: { x: 500, y: 30 }, data: { title: "Red team", sub: `${redWorking}/${redSlots} working` } },
+    { id: "strategy", type: "desk", position: { x: 10, y: 30 }, data: { title: "Strategy", sub: "shared · 1 strategist" } },
+    { id: "builders", type: "desk", position: { x: 10, y: 330 }, data: { title: "Builders", sub: `shared · ${buildersWorking}/${builderSlots} working` } },
+    { id: "red", type: "desk", position: { x: 500, y: 30 }, data: { title: "Red team", sub: `shared · ${redWorking}/${redSlots} working` } },
     { id: "publisher", type: "desk", position: { x: 500, y: 330 }, data: { title: "Publisher", sub: "checker · hub" } },
-    { id: "writer", type: "desk", position: { x: 150, y: 480 }, data: { title: "Writer", sub: "LaTeX · PDF" } },
+    { id: "writer", type: "desk", position: { x: 150, y: 480 }, data: { title: "Writer", sub: "shared · LaTeX · PDF" } },
     { id: "prune", type: "desk", position: { x: 400, y: 480 }, data: { title: "Prune", sub: "dead ends" } },
   ];
 

@@ -6,7 +6,7 @@ const items: { key: keyof Stats; label: string }[] = [
   { key: "merged", label: "Merged" },
   { key: "blocked", label: "Blocked" },
   { key: "events_today", label: "Events today" },
-  { key: "workers_online", label: "Workers" },
+  { key: "workers_online", label: "Shared workers" },
 ];
 
 export function StatCards({ stats }: { stats?: Stats }) {

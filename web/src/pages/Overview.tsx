@@ -4,6 +4,7 @@ import { api } from "../api";
 import { AgentsPanel } from "../components/AgentsPanel";
 import { EventFeed } from "../components/EventFeed";
 import { FleetGraph } from "../components/FleetGraph";
+import { HandoffTopology } from "../components/HandoffTopology";
 import { Pill } from "../components/Pill";
 import { StatCards } from "../components/StatCards";
 import { mergeEvents, useEventStream } from "../hooks";
@@ -14,13 +15,26 @@ export default function Overview() {
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.runs(), refetchInterval: 5000 });
   const agents = useQuery({ queryKey: ["agents"], queryFn: api.agents, refetchInterval: 3000 });
+  const projectNames = (projects.data ?? []).map((project) => project.name);
+  const projectKey = projectNames.join("|");
+  const fleetHandoffs = useQuery({
+    queryKey: ["project-handoffs", "fleet", projectKey],
+    queryFn: () => api.allProjectHandoffs(projectNames),
+    enabled: projectNames.length > 0,
+    refetchInterval: 5000,
+  });
   const slots = agents.data?.slots ?? [];
   const working = (role: string) => slots.filter((s) => s.role === role && s.status === "working").length;
   const count = (role: string) => slots.filter((s) => s.role === role).length;
+  const activeRuns = (project: string) =>
+    (runs.data ?? []).filter(
+      (run) => run.project === project && ["running", "queued", "waiting_approval"].includes(run.status),
+    ).length;
 
   const { events, connected } = useEventStream(undefined, () => {
     qc.invalidateQueries({ queryKey: ["stats"] });
     qc.invalidateQueries({ queryKey: ["runs"] });
+    qc.invalidateQueries({ queryKey: ["project-handoffs"] });
   });
   const history = useQuery({
     queryKey: ["events"],
@@ -53,7 +67,10 @@ export default function Overview() {
 
       <div className="grid two">
         <section className="card">
-          <div className="card-title">Fleet topology</div>
+          <div className="card-title">
+            Fleet topology
+            <span className="muted mono">shared capacity</span>
+          </div>
           <FleetGraph
             running={stats.data?.running ?? 0}
             merged={stats.data?.merged ?? 0}
@@ -63,6 +80,24 @@ export default function Overview() {
             redWorking={working("red_team")}
             redSlots={count("red_team") || 3}
           />
+          <div className="fleet-handoffs" aria-label="Live handoffs by project">
+            <div className="sub-title">Live project handoffs</div>
+            {fleetHandoffs.isLoading && (
+              <div className="empty" role="status">loading project handoffs…</div>
+            )}
+            {!fleetHandoffs.isLoading && !projectNames.length && (
+              <div className="empty" role="status">No projects registered yet.</div>
+            )}
+            {(fleetHandoffs.data ?? []).map(({ project, events }) => (
+              <HandoffTopology
+                key={project}
+                project={project}
+                title={`${project} swarm`}
+                events={events}
+                embedded
+              />
+            ))}
+          </div>
         </section>
         <section className="card">
           <div className="card-title">
@@ -77,7 +112,7 @@ export default function Overview() {
         <div className="card-title">
           Agents
           <span className="muted mono">
-            {working("builder") + working("red_team") + working("strategist") + working("writer")} working
+            shared pool · {working("builder") + working("red_team") + working("strategist") + working("writer")} working
           </span>
         </div>
         <AgentsPanel data={agents.data} />
@@ -88,18 +123,26 @@ export default function Overview() {
           <div className="card-title">Projects</div>
           <div className="projects">
             {(projects.data ?? []).map((p) => (
-              <Link to={`/p/${p.name}`} className="project" key={p.name}>
-                <div className="p-top">
-                  <span className="p-name">{p.name}</span>
-                  <Pill status={p.enabled ? "enabled" : "disabled"} />
+              <div className="project" key={p.name}>
+                <Link to={`/p/${p.name}`} className="p-main">
+                  <div className="p-top">
+                    <span className="p-name">{p.name}</span>
+                    <Pill status={p.enabled ? "enabled" : "disabled"} />
+                  </div>
+                  <div className="p-desc">{p.description || "no description"}</div>
+                  <div className="p-meta">
+                    <span>{p.backend}</span>
+                    <span>{p.worktree}</span>
+                    <span>{p.tiers.join(" / ")}</span>
+                    <span>{activeRuns(p.name)} active</span>
+                  </div>
+                </Link>
+                <div className="p-links">
+                  <Link to={`/p/${p.name}#roster`}>roster</Link>
+                  <Link to={`/p/${p.name}#active-runs`}>active runs</Link>
+                  <Link to={`/p/${p.name}#live-messages`}>live messages</Link>
                 </div>
-                <div className="p-desc">{p.description || "no description"}</div>
-                <div className="p-meta">
-                  <span>{p.backend}</span>
-                  <span>{p.worktree}</span>
-                  <span>{p.tiers.join(" / ")}</span>
-                </div>
-              </Link>
+              </div>
             ))}
             {projects.isLoading && <div className="empty">loading…</div>}
           </div>

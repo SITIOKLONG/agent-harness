@@ -16,6 +16,26 @@ export const api = {
   lineage: (project: string) =>
     fetch(`/api/projects/${encodeURIComponent(project)}/lineage`).then((r) => json<Run[]>(r)),
   handoffs: (id: string) => fetch(`/api/runs/${id}/handoffs`).then((r) => json<Ev[]>(r)),
+  /** Project-scoped handoffs, fetched only through runs with this exact project id. */
+  projectHandoffs: async (project: string) => {
+    const runs = await api.lineage(project);
+    const batches = await Promise.all(runs.map((run) => api.handoffs(run.id)));
+    return batches.flat();
+  },
+  /** Project-scoped event history used together with the live SSE stream. */
+  projectEvents: async (project: string, perRun = 120) => {
+    const runs = await api.lineage(project);
+    const batches = await Promise.all(runs.map((run) => api.events(run.id, perRun)));
+    return batches.flat().sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+  },
+  /** Fleet portfolio data: keep each project's handoffs in its own bucket. */
+  allProjectHandoffs: (projects: string[]) =>
+    Promise.all(
+      projects.map(async (project) => ({
+        project,
+        events: await api.projectHandoffs(project),
+      })),
+    ),
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunDetail>(r)),
   agents: () => fetch("/api/agents").then((r) => json<AgentsData>(r)),
   events: (runId?: string, limit = 200) =>

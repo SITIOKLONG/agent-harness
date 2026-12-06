@@ -49,8 +49,10 @@ export function MessageGraph({ events }: { events: Ev[] }) {
     style: { stroke: id === selected ? "#79c0ff" : "#8293a5", strokeWidth: 2 },
   }));
   return (
-    <section className="card">
-      <div className="card-title">Directed handoffs <span className="muted">{events.length} messages</span></div>
+    <section className="card" id="handoffs" aria-labelledby="handoffs-title">
+      <div className="card-title" id="handoffs-title">
+        Directed handoffs <span className="muted">{events.length} messages</span>
+      </div>
       {!edges.size && <div className="empty">No directed handoffs recorded for this run.</div>}
       {edges.size > 0 && <div className="handoff-flow">
         <ReactFlow nodes={nodes} edges={links} fitView minZoom={0.15}
