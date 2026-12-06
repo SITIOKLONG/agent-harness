@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { AgentsPanel } from "../components/AgentsPanel";
+import { CampaignRoadmap } from "../components/CampaignRoadmap";
 import { EventFeed } from "../components/EventFeed";
 import { FleetGraph } from "../components/FleetGraph";
 import { HandoffTopology } from "../components/HandoffTopology";
@@ -22,6 +23,10 @@ export default function Overview() {
     queryFn: () => api.allProjectHandoffs(projectNames),
     enabled: projectNames.length > 0,
     refetchInterval: 5000,
+  });
+  const campaign = useQuery({
+    queryKey: ["rsi"], queryFn: api.campaign,
+    enabled: projectNames.includes("agent-harness"), refetchInterval: 2500,
   });
   const slots = agents.data?.slots ?? [];
   const working = (role: string) => slots.filter((s) => s.role === role && s.status === "working").length;
@@ -80,6 +85,7 @@ export default function Overview() {
             redWorking={working("red_team")}
             redSlots={count("red_team") || 3}
           />
+          {campaign.data && <CampaignRoadmap key={campaign.data.id} campaign={campaign.data} />}
           <div className="fleet-handoffs" aria-label="Live handoffs by project">
             <div className="sub-title">Live project handoffs</div>
             {fleetHandoffs.isLoading && (

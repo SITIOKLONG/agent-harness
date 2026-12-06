@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sse_starlette.sse import EventSourceResponse
 
-from .. import rsi, self_review, task_queue
+from .. import rsi, rsi_strategy, self_review, task_queue
 from ..agents import pool
 from ..config import settings
 from ..db import Session
@@ -70,6 +70,7 @@ def _event(row: EventRow) -> dict:
 class NewCampaign(BaseModel):
     goal: str
     parent_id: str | None = None
+    milestones: list[rsi_strategy.WorkDraft] = Field(default_factory=list, max_length=12)
 
 
 @router.get("/rsi")
@@ -83,7 +84,7 @@ async def start_rsi(body: NewCampaign):
     if not goal:
         raise HTTPException(422, "Enter an improvement goal")
     try:
-        return await rsi.start(goal, body.parent_id)
+        return await rsi.start(goal, body.parent_id, body.milestones)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -94,6 +95,31 @@ async def stop_rsi(campaign_id: str):
     if not result:
         raise HTTPException(404, "Campaign not found")
     return result
+
+
+@router.get("/rsi/{campaign_id}/roadmap")
+async def get_roadmap(campaign_id: str):
+    if not await rsi.campaign(campaign_id):
+        raise HTTPException(404, "Campaign not found")
+    return await rsi_strategy.view(campaign_id)
+
+
+@router.post("/rsi/{campaign_id}/roadmap/{work_key}/review")
+async def review_milestone(campaign_id: str, work_key: str, body: rsi_strategy.ReviewDraft):
+    try:
+        return await rsi_strategy.review(campaign_id, work_key, body)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/rsi/{campaign_id}/resume")
+async def resume_rsi(campaign_id: str):
+    try:
+        return await rsi.resume(campaign_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/health")

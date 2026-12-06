@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import update
 
-from . import cooperative, desk, self_review
+from . import cooperative, desk, rsi_strategy, self_review
 from .agents import pool
 from .config import settings
 from .db import Session
@@ -521,6 +521,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
                 await pool.release(slot, outcome)
 
         verdicts = await asyncio.gather(*(one(j, lens) for j, lens in enumerate(lenses)))
+        await rsi_strategy.record_red_findings(run_id, verdicts)
         blocks = sum(1 for v in verdicts if v.get("decision") == "block")
         if settings.red_team_policy == "any":
             blocked = blocks > 0

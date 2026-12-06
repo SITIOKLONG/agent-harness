@@ -1,4 +1,4 @@
-import type { AgentsData, Manifest, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
+import type { AgentsData, Manifest, CampaignRoadmap, RsiCampaign, QueueTask, SelfReviewStatus, Run, RunDetail, Stats } from "./types";
 import type { Ev } from "./types";
 import { isHandoff } from "./handoffs.ts";
 
@@ -77,6 +77,16 @@ export const api = {
     body: JSON.stringify({ goal, parent_id: parentId || null }),
   }).then((r) => json<RsiCampaign>(r)),
   stopCampaign: (id: string) => fetch(`/api/rsi/${id}/stop`, { method: "POST" })
+    .then((r) => json<RsiCampaign>(r)),
+  roadmap: (id: string) => fetch(`/api/rsi/${id}/roadmap`)
+    .then((r) => json<CampaignRoadmap | null>(r)),
+  reviewMilestone: (id: string, key: string, action: "accept" | "retry", reason: string) =>
+    fetch(`/api/rsi/${id}/roadmap/${key}/review`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, reason }),
+    }).then((r) => json<unknown>(r)),
+  resumeCampaign: (id: string) => fetch(`/api/rsi/${id}/resume`, { method: "POST" })
     .then((r) => json<RsiCampaign>(r)),
   steer: (id: string, text: string) =>
     fetch(`/api/runs/${id}/steer`, {

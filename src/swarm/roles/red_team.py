@@ -31,6 +31,9 @@ SOFTWARE = """Review the proposed software change against its work order.
 Challenge empty or unrelated changes, scope violations, and false or irreproducible gate passes.
 Use the work items and acceptance criteria when present. Do not require a numeric improvement
 or physics constraints. A passing gate is necessary but not evidence that the work order was met.
+Leave project_findings empty for ordinary candidate failures. On a block, report a baseline
+defect only with reproducible evidence distinguishing it from the candidate. Use a stable
+code location without line numbers and give a specific acceptance check.
 """
 
 SOFTWARE_LENSES = (

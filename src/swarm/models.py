@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -189,3 +189,39 @@ class SelfReviewFinding(Base):
     follow_up: Mapped[str] = mapped_column(Text)
     task_id: Mapped[int] = mapped_column(ForeignKey("queue_tasks.id"), unique=True)
     released: Mapped[bool] = mapped_column(default=False)
+
+
+class RsiRoadmap(Base):
+    __tablename__ = "rsi_roadmaps"
+
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("rsi_campaigns.id"), primary_key=True)
+    base_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    accepted_run: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class RsiWork(Base):
+    __tablename__ = "rsi_work"
+
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("rsi_roadmaps.campaign_id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    acceptance: Mapped[str] = mapped_column(Text)
+    priority: Mapped[int] = mapped_column(Integer)
+    depends_on: Mapped[list] = mapped_column(JSON)
+    blocker: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RsiDecision(Base):
+    __tablename__ = "rsi_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("rsi_roadmaps.campaign_id"), index=True)
+    work_key: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    action: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

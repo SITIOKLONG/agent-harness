@@ -91,11 +91,19 @@ class CooperativePlan(TaskSpec):
     items: list[WorkItem] = Field(min_length=1, max_length=8)
 
 
+class ProjectFinding(BaseModel):
+    kind: Literal["verification-gap", "project-isolation", "coordination-integrity"]
+    location: str = Field(min_length=1, max_length=120)
+    evidence: str = Field(min_length=1, max_length=1000)
+    acceptance: str = Field(min_length=1, max_length=1500)
+
+
 class RedVerdict(BaseModel):
     decision: Literal["approve", "block"] = "block"
     reasons: list[str] = Field(default_factory=list)
     risks: list[str] = Field(default_factory=list)
     confidence: float = 0.5
+    project_findings: list[ProjectFinding] = Field(default_factory=list, max_length=3)
 
 
 class Event(BaseModel):

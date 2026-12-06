@@ -12,9 +12,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .config import settings
-from .db import Session
+from .db import Session, lock_project
 from .desk import LEASE_SECONDS
-from .models import ProjectQueue, QueueTask, Run, SelfReviewFinding, SelfReviewRun, SelfReviewSchedule
+from .models import QueueTask, Run, SelfReviewFinding, SelfReviewRun, SelfReviewSchedule
 from .self_review_checks import Finding, inspect
 
 PROJECT = "agent-harness"
@@ -143,10 +143,7 @@ async def _finish(review: Claim, outcome: str, findings: list[Finding]) -> None:
 
         # Same project lock as normal queue edits. Append at the current tail,
         # and hold each new task for human triage rather than starting a builder.
-        insert = sqlite_insert if session.bind.dialect.name == "sqlite" else pg_insert
-        await session.execute(insert(ProjectQueue).values(project=PROJECT).on_conflict_do_update(
-            index_elements=["project"], set_={"project": PROJECT},
-        ))
+        await lock_project(session, PROJECT)
         priority = await session.scalar(select(func.min(QueueTask.priority)).where(
             QueueTask.project == PROJECT,
         ))

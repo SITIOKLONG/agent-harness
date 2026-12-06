@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 import { Pill } from "../components/Pill";
 import { ProjectQueue } from "../components/ProjectQueue";
@@ -96,16 +97,16 @@ export default function Project() {
       {selfProject && <SelfReview />}
 
       {selfProject && (
-        <section className="card rsi-control" aria-label="Continuous improvement">
-          <div className="card-title">Continuous improvement
+        <section className="card rsi-control" aria-label="Improvement campaign">
+          <div className="card-title">Improvement campaign
             <Pill status={campaign.data?.status ?? "idle"} />
           </div>
           <p className="muted">{campaign.data?.note ||
-            "Each verified round becomes the starting point for the next. Published changes stay on review branches."}</p>
+            "The Lead works through a finite roadmap. Only accepted milestones advance its base."}</p>
           {campaign.data?.iteration ? <div className="muted">Round {campaign.data.iteration}</div> : null}
           <div className="row">
             <button className="btn" disabled={active || startCampaign.isPending || !project?.enabled}
-              onClick={() => startCampaign.mutate()}>Start continuous improvement</button>
+              onClick={() => startCampaign.mutate()}>Start campaign</button>
             {active && campaign.data && <button className="btn danger"
               disabled={campaign.data.status === "stopping" || stopCampaign.isPending}
               onClick={() => stopCampaign.mutate(campaign.data!.id)}>Stop after current round</button>}
@@ -116,9 +117,9 @@ export default function Project() {
               <button className="btn" onClick={() => {
                 setFollow(false);
                 setSelected(campaign.data!.last_published);
-                setParentId(campaign.data!.last_published!);
               }}>Last published</button>}
           </div>
+          <Link className="link small" to="/#campaign-lead">Review workstreams on Fleet</Link>
           {(campaign.error || startCampaign.error || stopCampaign.error) &&
             <div className="err small">{String(campaign.error || startCampaign.error || stopCampaign.error)}</div>}
         </section>

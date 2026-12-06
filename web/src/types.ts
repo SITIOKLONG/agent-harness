@@ -119,12 +119,29 @@ export type RunDetail = {
 
 export type RsiCampaign = {
   id: string;
-  status: "running" | "stopping" | "stopped" | "paused";
+  status: "running" | "stopping" | "stopped" | "paused" | "completed";
   goal: string;
   iteration: number;
   current_run: string | null;
   last_published: string | null;
   note: string;
+};
+
+export type CampaignRoadmap = {
+  accepted_run: string | null;
+  base_ref: string | null;
+  items: {
+    key: string;
+    title: string;
+    acceptance: string;
+    status: "pending" | "running" | "review" | "blocked" | "accepted";
+    priority: number;
+    depends_on: string[];
+    blocker: boolean;
+    run_id: string | null;
+    evidence: { report?: string; reported_run?: string; full_gate_passed?: boolean };
+  }[];
+  decisions: { id: number; action: string; reason: string; work_key: string | null }[];
 };
 
 export type QueueTask = {
