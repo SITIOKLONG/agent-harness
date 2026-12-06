@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     worker_token: str = ""
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    dashboard_user: str = "admin"
+    dashboard_password: str = ""
     max_attempts: int = 2
     auto_approve: bool = True
     run_budget_s: int = 3600

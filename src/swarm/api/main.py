@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import base64
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from ..config import settings
@@ -35,6 +36,32 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+
+
+@app.middleware("http")
+async def dashboard_auth(request: Request, call_next):
+    """Optional HTTP Basic auth for the dashboard and API.
+
+    Enable by setting DASHBOARD_PASSWORD. /api/health stays open so the worker
+    and uptime checks can probe it. Browsers cache Basic credentials for the
+    origin, so EventSource (SSE) keeps working after the first login.
+    """
+    if not settings.dashboard_password or request.url.path == "/api/health":
+        return await call_next(request)
+
+    header = request.headers.get("authorization", "")
+    if header.startswith("Basic "):
+        try:
+            user, _, password = base64.b64decode(header[6:]).decode().partition(":")
+            if user == settings.dashboard_user and password == settings.dashboard_password:
+                return await call_next(request)
+        except Exception:
+            pass
+    return Response(
+        "authentication required",
+        status_code=401,
+        headers={"WWW-Authenticate": 'Basic realm="agent-harness"'},
+    )
 
 _dist = Path("web/dist")
 if _dist.exists():
