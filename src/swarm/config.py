@@ -36,7 +36,9 @@ class Settings(BaseSettings):
 
     builder_slots: int = 3
     red_team_slots: int = 3
-    strategist_slots: int = 1
+    strategist_slots: int = 2
+    rsi_base_ref: str = "HEAD"
+    rsi_interval_s: int = 30
     red_team_policy: str = "majority"  # any | majority
 
     # ── model routing ────────────────────────────────────────────────

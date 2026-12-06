@@ -7,7 +7,7 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..config import settings
+from ..config import Settings, settings
 from ..schemas import Manifest, TaskSpec
 from .worktree import Worktree
 
@@ -17,6 +17,13 @@ class BuildResult:
     summary: str
     backend: str
     stdout: str = ""
+
+
+def _builder_env() -> dict[str, str]:
+    # Model subprocesses are builders, not nested harness control planes.
+    control = {name.upper() for name in Settings.model_fields} - {"DEEPSEEK_API_KEY"}
+    return {key: value for key, value in os.environ.items()
+            if key.upper() not in control and not key.startswith("SWARM_")}
 
 
 def _backends() -> list[str]:
@@ -97,7 +104,7 @@ async def _codex(
     if settings.codex_extra_args:
         args[1:1] = shlex.split(settings.codex_extra_args)
 
-    env = os.environ.copy()
+    env = _builder_env()
     if settings.codex_home:
         env["CODEX_HOME"] = settings.codex_home
 
@@ -138,7 +145,7 @@ async def _opencode(
         "json",
         prompt,
     ]
-    env = os.environ.copy()
+    env = _builder_env()
     env.setdefault("HOME", os.path.expanduser("~"))
 
     for extra in (["--standalone"], []):

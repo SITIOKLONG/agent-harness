@@ -34,7 +34,13 @@ async def _run(cmd: list[str], cwd: str | None = None, timeout: int = 180) -> st
     return out.decode(errors="replace")
 
 
-async def create(manifest: Manifest, run_id: str, suffix: str = "") -> Worktree:
+async def resolve_commit(repo: str, ref: str = "HEAD") -> str:
+    return (await _run(["git", "-C", repo, "rev-parse", "--verify", f"{ref}^{{commit}}"])).strip()
+
+
+async def create(
+    manifest: Manifest, run_id: str, suffix: str = "", base_ref: str | None = None
+) -> Worktree:
     if not manifest.repo:
         raise ValueError(f"profile {manifest.name} has no repo")
     repo = Path(manifest.repo).resolve()
@@ -45,7 +51,7 @@ async def create(manifest: Manifest, run_id: str, suffix: str = "") -> Worktree:
 
     if manifest.worktree == "git":
         branch = f"swarm/{run_id}{suffix}"
-        await _run(["git", "-C", str(repo), "worktree", "add", "-B", branch, str(path)])
+        await _run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(path), base_ref or "HEAD"])
         return Worktree(path=str(path), repo=str(repo), mode="git", branch=branch)
 
     shutil.copytree(repo, path, ignore=IGNORE)
@@ -65,7 +71,7 @@ async def remove(wt: Worktree) -> None:
 async def diff(wt: Worktree) -> str:
     if wt.mode == "git":
         await _run(["git", "-C", wt.path, "add", "-N", "."])
-        return await _run(["git", "-C", wt.path, "diff"])
+        return await _run(["git", "-C", wt.path, "diff", "HEAD"])
 
     before = snapshot(wt.repo)
     after = snapshot(wt.path)

@@ -17,6 +17,7 @@ export type Manifest = {
   worktree: string;
   roles: Record<string, boolean>;
   tiers: string[];
+  backtrack_limit: number;
 };
 
 export type Run = {
@@ -113,4 +114,15 @@ export type RunDetail = {
   verdict: Verdict | null;
   verdicts?: Verdict[];
   report?: ReportInfo;
+};
+
+
+export type RsiCampaign = {
+  id: string;
+  status: "running" | "stopping" | "stopped" | "paused";
+  goal: string;
+  iteration: number;
+  current_run: string | null;
+  last_published: string | null;
+  note: string;
 };

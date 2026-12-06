@@ -1,4 +1,4 @@
-import type { AgentsData, Manifest, Run, RunDetail, Stats } from "./types";
+import type { AgentsData, Manifest, RsiCampaign, Run, RunDetail, Stats } from "./types";
 import type { Ev } from "./types";
 
 async function json<T>(res: Response): Promise<T> {
@@ -13,18 +13,29 @@ export const api = {
     fetch(`/api/runs${project ? `?project=${encodeURIComponent(project)}` : ""}`).then(
       (r) => json<Run[]>(r),
     ),
+  lineage: (project: string) =>
+    fetch(`/api/projects/${encodeURIComponent(project)}/lineage`).then((r) => json<Run[]>(r)),
+  handoffs: (id: string) => fetch(`/api/runs/${id}/handoffs`).then((r) => json<Ev[]>(r)),
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunDetail>(r)),
   agents: () => fetch("/api/agents").then((r) => json<AgentsData>(r)),
   events: (runId?: string, limit = 200) =>
     fetch(`/api/events?limit=${limit}${runId ? `&run_id=${encodeURIComponent(runId)}` : ""}`).then(
       (r) => json<Ev[]>(r),
     ),
-  start: (project: string, goal: string) =>
+  start: (project: string, goal: string, parentId?: string) =>
     fetch("/api/runs", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ project, goal }),
+      body: JSON.stringify({ project, goal, parent_id: parentId || null }),
     }).then((r) => json<Run>(r)),
+  campaign: () => fetch("/api/rsi").then((r) => json<RsiCampaign | null>(r)),
+  startCampaign: (goal: string, parentId?: string) => fetch("/api/rsi", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ goal, parent_id: parentId || null }),
+  }).then((r) => json<RsiCampaign>(r)),
+  stopCampaign: (id: string) => fetch(`/api/rsi/${id}/stop`, { method: "POST" })
+    .then((r) => json<RsiCampaign>(r)),
   steer: (id: string, text: string) =>
     fetch(`/api/runs/${id}/steer`, {
       method: "POST",

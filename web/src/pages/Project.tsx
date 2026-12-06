@@ -3,12 +3,23 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
 import { Pill } from "../components/Pill";
+import { RunTree } from "../components/RunTree";
 import { RunView } from "../components/RunView";
 
 export default function Project() {
   const { name = "" } = useParams();
   const qc = useQueryClient();
   const [goal, setGoal] = useState("");
+  const [parentId, setParentId] = useState("");
+  const [follow, setFollow] = useState(true);
+  const selfProject = name === "agent-harness";
+  const campaign = useQuery({
+    queryKey: ["rsi"],
+    queryFn: api.campaign,
+    enabled: selfProject,
+    refetchInterval: 2500,
+  });
+  const active = campaign.data?.status === "running" || campaign.data?.status === "stopping";
   const [selected, setSelected] = useState<string | null>(null);
 
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
@@ -16,7 +27,7 @@ export default function Project() {
 
   const runs = useQuery({
     queryKey: ["runs", name],
-    queryFn: () => api.runs(name),
+    queryFn: () => api.lineage(name),
     refetchInterval: 4000,
   });
 
@@ -24,9 +35,31 @@ export default function Project() {
     if (!selected && runs.data?.length) setSelected(runs.data[0].id);
   }, [runs.data, selected]);
 
+  useEffect(() => { setSelected(null); setParentId(""); setFollow(true); }, [name]);
+
+  const liveRun = selfProject ? (runs.data ?? []).find((run) =>
+    run.cost.rsi_id === campaign.data?.id && run.cost.rsi_iteration === campaign.data?.iteration &&
+    ["running", "queued", "waiting_approval"].includes(run.status)
+  )?.id ?? campaign.data?.current_run : null;
+  useEffect(() => {
+    if (follow && liveRun && active) setSelected(liveRun);
+  }, [active, follow, liveRun]);
+
+  const startCampaign = useMutation({
+    mutationFn: () => api.startCampaign(
+      goal.trim() || "Improve agent-harness and make the frontend easier to use.", parentId,
+    ),
+    onSuccess: (value) => { setFollow(true); qc.setQueryData(["rsi"], value); },
+  });
+  const stopCampaign = useMutation({
+    mutationFn: (id: string) => api.stopCampaign(id),
+    onSuccess: (value) => qc.setQueryData(["rsi"], value),
+  });
+
   const start = useMutation({
-    mutationFn: () => api.start(name, goal || "improve the measured score"),
+    mutationFn: () => api.start(name, goal || "improve the measured score", parentId),
     onSuccess: (run) => {
+      setFollow(false);
       setSelected(run.id);
       setGoal("");
       qc.invalidateQueries({ queryKey: ["runs", name] });
@@ -47,12 +80,43 @@ export default function Project() {
           <div className="badges">
             <span className="badge">{project?.backend ?? "—"}</span>
             <span className="badge">{project?.worktree ?? "—"}</span>
+            {(project?.backtrack_limit ?? 0) > 0 &&
+              <span className="badge">{project?.backtrack_limit} automatic alternatives</span>}
           </div>
         </div>
       </section>
 
+      {selfProject && (
+        <section className="card rsi-control" aria-label="Continuous improvement">
+          <div className="card-title">Continuous improvement
+            <Pill status={campaign.data?.status ?? "idle"} />
+          </div>
+          <p className="muted">{campaign.data?.note ||
+            "Each verified round becomes the starting point for the next. Published changes stay on review branches."}</p>
+          {campaign.data?.iteration ? <div className="muted">Round {campaign.data.iteration}</div> : null}
+          <div className="row">
+            <button className="btn" disabled={active || startCampaign.isPending || !project?.enabled}
+              onClick={() => startCampaign.mutate()}>Start continuous improvement</button>
+            {active && campaign.data && <button className="btn danger"
+              disabled={campaign.data.status === "stopping" || stopCampaign.isPending}
+              onClick={() => stopCampaign.mutate(campaign.data!.id)}>Stop after current round</button>}
+            {liveRun && <button className="btn" onClick={() => { setFollow(true); setSelected(liveRun); }}>
+              Follow current run
+            </button>}
+            {campaign.data?.last_published &&
+              <button className="btn" onClick={() => {
+                setFollow(false);
+                setSelected(campaign.data!.last_published);
+                setParentId(campaign.data!.last_published!);
+              }}>Last published</button>}
+          </div>
+          {(campaign.error || startCampaign.error || stopCampaign.error) &&
+            <div className="err small">{String(campaign.error || startCampaign.error || stopCampaign.error)}</div>}
+        </section>
+      )}
+
       <section className="card">
-        <div className="card-title">Start a run</div>
+        <div className="card-title">{selfProject ? "Goal and branch base" : "Start a run"}</div>
         <div className="row">
           <input
             className="input"
@@ -60,11 +124,20 @@ export default function Project() {
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !start.isPending) start.mutate();
+              if (e.key === "Enter" && !start.isPending && project?.enabled) start.mutate();
             }}
           />
-          <button className="btn" disabled={start.isPending} onClick={() => start.mutate()}>
-            {start.isPending ? "starting…" : "start"}
+          {project?.worktree === "git" && (
+            <select className="input" aria-label="Branch base" value={parentId}
+              onChange={(e) => setParentId(e.target.value)}>
+              <option value="">Current Git HEAD</option>
+              {(runs.data ?? []).filter((r) => r.status === "merged" && r.cost.published_ref).map((r) =>
+                <option key={r.id} value={r.id}>Published run {r.id}</option>
+              )}
+            </select>
+          )}
+          <button className="btn" disabled={start.isPending || !project?.enabled} onClick={() => start.mutate()}>
+            {start.isPending ? "starting…" : "Start one run"}
           </button>
         </div>
         {start.error && <div className="err small">{String(start.error)}</div>}
@@ -72,21 +145,9 @@ export default function Project() {
 
       <div className="project-grid">
         <section className="card runs-list">
-          <div className="card-title">Runs</div>
-          {(runs.data ?? []).map((r) => (
-            <button
-              key={r.id}
-              className={`run-row ${selected === r.id ? "active" : ""}`}
-              onClick={() => setSelected(r.id)}
-            >
-              <div className="rr-top">
-                <span className="mono">{r.id}</span>
-                <Pill status={r.status} />
-              </div>
-              <div className="rr-goal">{r.goal}</div>
-              <div className="rr-time muted">{new Date(r.created_at).toLocaleString()}</div>
-            </button>
-          ))}
+          <div className="card-title">Run tree</div>
+          {runs.error && <div className="err small">{String(runs.error)}</div>}
+          <RunTree runs={runs.data ?? []} selected={selected} onSelect={(id) => { setFollow(false); setSelected(id); }} />
           {!runs.data?.length && <div className="empty">no runs yet</div>}
         </section>
 

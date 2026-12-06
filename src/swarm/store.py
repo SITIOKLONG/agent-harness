@@ -24,9 +24,13 @@ def _run_info(r: Run) -> RunInfo:
     )
 
 
-async def create_run(project: str, goal: str, parent_id: str | None = None) -> RunInfo:
+async def create_run(
+    project: str, goal: str, parent_id: str | None = None, *,
+    run_id: str | None = None, metadata: dict | None = None,
+) -> RunInfo:
     async with Session() as session:
-        run = Run(id=uuid.uuid4().hex[:12], project=project, goal=goal, parent_id=parent_id)
+        run = Run(id=run_id or uuid.uuid4().hex[:12], project=project, goal=goal,
+                  parent_id=parent_id, cost=metadata or {})
         session.add(run)
         await session.commit()
         await session.refresh(run)
@@ -51,7 +55,7 @@ async def update_run(run_id: str, **fields) -> None:
         await session.commit()
 
 
-async def list_runs(project: str | None = None, limit: int = 50) -> list[RunInfo]:
+async def list_runs(project: str | None = None, limit: int | None = 50) -> list[RunInfo]:
     async with Session() as session:
         stmt = select(Run).order_by(Run.created_at.desc()).limit(limit)
         if project:

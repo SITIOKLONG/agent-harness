@@ -1006,3 +1006,16 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+.run-tree, .run-tree ul { list-style: none; padding-left: 0; margin: 0; }
+.run-tree ul { margin-left: 0.85rem; padding-left: 0.65rem; border-left: 1px solid currentColor; }
+.message-edges { display: grid; gap: 0.3rem; }
+.message-edge { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: 0.6rem; text-align: left; overflow-wrap: anywhere; }
+.message-edge[aria-pressed="true"] { outline: 1px solid currentColor; }
+
+.handoff-flow { height: 300px; margin-bottom: 0.75rem; }
+.handoff-flow .react-flow__node { color: #dbe7f4; background: #171f2a; border-color: #46576e; }
+
+.rsi-control .row { margin-top: 0.75rem; flex-wrap: wrap; }
+.rsi-control p { margin: 0 0 0.45rem; }

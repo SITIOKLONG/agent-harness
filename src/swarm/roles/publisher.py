@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 
 from ..config import settings
 from ..schemas import Manifest
+from ..tools.worktree import _run, resolve_commit
 
 
 async def publish(run_id: str, state: dict, manifest: Manifest) -> dict:
@@ -23,6 +23,12 @@ async def publish(run_id: str, state: dict, manifest: Manifest) -> dict:
         "red": state.get("red"),
         "changed": state.get("changed", []),
     }
+    if manifest.worktree == "git" and state.get("worktree"):
+        wt = state["worktree"]
+        await _run(["git", "-C", wt, "add", "-A"])
+        await _run(["git", "-C", wt, "commit", "-m", f"swarm: publish {run_id}"])
+        record["commit"] = await resolve_commit(wt)
+
     (out_dir / "publish.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
 
     with (out_dir / "knowledge.md").open("a", encoding="utf-8") as fh:
@@ -32,16 +38,5 @@ async def publish(run_id: str, state: dict, manifest: Manifest) -> dict:
             f"- changed: {', '.join(record['changed']) or '(none)'}\n"
             f"- red: {record['red']}\n"
         )
-
-    if manifest.worktree == "git" and state.get("worktree"):
-        wt = state["worktree"]
-        try:
-            await asyncio.create_subprocess_exec("git", "-C", wt, "add", "-A")
-            proc = await asyncio.create_subprocess_exec(
-                "git", "-C", wt, "commit", "-m", f"swarm: merge {run_id}"
-            )
-            await proc.wait()
-        except Exception:
-            pass
 
     return record

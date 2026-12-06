@@ -63,6 +63,7 @@ async def run(
     run_id: str,
     worktree: str,
     attempt: int = 0,
+    candidate: int | None = None,
 ) -> Metrics:
     cmd = manifest.verify.get(tier)
     if not cmd:
@@ -73,7 +74,8 @@ async def run(
 
     out_dir = Path(settings.runs_dir).resolve() / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    metrics_path = out_dir / f"metrics-{tier}-{attempt}.json"
+    suffix = f"-{candidate}" if candidate is not None else ""
+    metrics_path = out_dir / f"metrics-{tier}-{attempt}{suffix}.json"
     if metrics_path.exists():
         metrics_path.unlink()
 
@@ -85,7 +87,7 @@ async def run(
             "SWARM_ATTEMPT": str(attempt),
             "SWARM_METRICS": str(metrics_path),
             "SWARM_WORKTREE": worktree,
-            "SWARM_REPO": manifest.repo or "",
+            "SWARM_REPO": str(Path(manifest.repo).resolve()) if manifest.repo else "",
             "SWARM_RUNS_DIR": str(Path(settings.runs_dir).resolve()),
             "PYTHONUNBUFFERED": "1",
         }

@@ -214,3 +214,49 @@ The MUD profile is `profiles/mud/manifest.yaml` (`enabled: false`). To turn it o
 - The worker runs a project's verifier as the worker user. Treat profiles as trusted code.
 - The guard stops the builder from touching `.swarm/`, eval code, data, and denied paths, but
   the builder still runs shell commands inside the worktree. Use a dedicated machine/user.
+
+## Run tree and directed handoffs
+
+The Project page shows run lineage. Start at the current Git HEAD or pick a
+published run to branch from its recorded commit. Publishing commits to the
+isolated `swarm/…` branch and does not merge into main. Historical runs without
+a recorded commit remain visible but cannot serve as bases.
+
+For Git profiles, `backtrack_limit` enables a bounded search after a prune.
+Each alternative starts from the same pinned, approved base as the failed run
+and receives a short failure-stage summary. Alternatives are siblings (or
+separate roots when searching from the original baseline); the tree labels
+which attempt triggered them. That budget counts automatic alternatives, not
+builder candidates. This is a deterministic backtrack policy, not MCTS or a
+global beam scheduler. The API process runs the search and existing restart
+behavior marks in-flight runs interrupted instead of replaying them.
+
+Run detail shows persisted directed handoffs with per-edge message counts.
+Select an edge for its topics and slots. They represent task specs, candidates,
+metrics, verdicts and retry feedback passed by the graph, not arbitrary chat.
+Existing runs have no retroactive handoff records.
+
+The `agent-harness` profile targets this repository. Run it from the repo root
+with the development virtualenv installed at `.venv`, Node/npm on PATH, and a
+real coding backend configured. It branches from committed files, so a fresh run only sees changes
+once they are committed. Its verifier uses regression tests as a binary gate,
+not a feature-quality ranking signal.
+
+### Continuous self-improvement
+
+Open the `agent-harness` project on the dashboard and choose **Start continuous
+improvement**. The live view follows the current round. Pick a historical run to
+stop following, or click **Follow current run** to switch back. **Stop after
+current round** prevents any new round from starting.
+
+The campaign alternates between dashboard usability, run correctness, and agent
+coordination. Each successful round uses the previous published Git commit as
+its base. It pauses when the retry budget produces no published branch or the
+API restarts. Publishing never deploys the candidate or merges it into main.
+The self profile runs a second independent GPT-Sol strategist and distributes
+both plans over the builder slots.
+
+The API service must have Node and npm on PATH for the self-profile frontend
+gate. Set `RSI_BASE_REF` to a reviewed Git ref to seed campaigns started without
+a selected parent. When starting from a different API or CLI process, events
+will not appear live in this dashboard.

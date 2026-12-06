@@ -11,6 +11,8 @@ from langgraph.types import Command, interrupt
 from .agents import pool
 from .config import settings
 from .events import bus
+from .messages import handoff
+from .search import backtrack, starting_ref
 from .profiles import load_manifest
 from .roles import publisher, red_team, strategist, writer
 from .schemas import Manifest, Metrics, RedVerdict, TaskSpec
@@ -105,39 +107,71 @@ def build_graph(manifest: Manifest, run_id: str):
         )
 
     async def strategize(state: SwarmState):
-        slot = await pool.acquire("strategist", run_id, "strategize")
-        nid = await begin("strategize", "strategist")
-        try:
-            history = await recent_runs(manifest.name)
-            spec = await strategist.strategize(
-                state.get("goal", ""), history, state.get("steering", ""), manifest
+        history = await recent_runs(manifest.name)
+        feedback = state.get("search_feedback", "")
+
+        async def plan(alternative: bool):
+            name = "strategize:challenger" if alternative else "strategize"
+            model = "codex:gpt-6.2-sol(high)" if alternative else (
+                f"codex:{settings.strategist_model}" if settings.strategist_backend == "codex"
+                else f"deepseek:{settings.deepseek_model}"
             )
-            await end(nid, "strategize", "strategist", "done", detail=spec.summary)
-            await emit(
-                node="strategize",
-                role="strategist",
-                kind="message",
-                message=spec.summary or spec.goal,
-                data={**spec.model_dump(), "slot": slot.name},
-            )
-            return {"task_spec": spec.model_dump(), "attempt": 0}
-        finally:
-            await pool.release(slot, "done")
+            slot = await pool.acquire("strategist", run_id, name, model=model)
+            slot_name = slot.name
+            nid = await begin(name, "strategist")
+            outcome = "failed"
+            try:
+                if feedback:
+                    await handoff(run_id, f"{state['backtracked_from']}/prune", name,
+                                  "backtrack_feedback", feedback, to_slot=slot_name)
+                spec = await strategist.strategize(
+                    state.get("goal", ""), history, state.get("steering", ""), manifest,
+                    search_feedback=feedback, alternative=alternative,
+                )
+                if state.get("goal"):
+                    spec = spec.model_copy(update={"goal": state["goal"]})
+                await end(nid, name, "strategist", "done", detail=spec.summary)
+                await emit(node=name, role="strategist", message=spec.summary or spec.goal,
+                           data={**spec.model_dump(), "slot": slot_name, "model": model})
+                outcome = "done"
+                return {"spec": spec.model_dump(), "slot": slot_name, "node": name}
+            except Exception as exc:
+                await end(nid, name, "strategist", "failed", detail=str(exc)[:1000])
+                if not alternative:
+                    raise
+                return None
+            finally:
+                await pool.release(slot, outcome)
+
+        plans = await asyncio.gather(plan(False), plan(True)) if manifest.second_strategist else [await plan(False)]
+        planned = [item for item in plans if item]
+        return {"task_spec": planned[0]["spec"], "plans": planned, "attempt": 0}
 
     async def build(state: SwarmState):
         attempt = state.get("attempt", 0)
-        spec = TaskSpec(**(state.get("task_spec") or {}))
+        plans = state.get("plans") or [{"spec": state.get("task_spec") or {}, "node": "strategize"}]
         n = max(1, settings.builder_slots)
 
         async def one(i: int):
+            plan = plans[i % len(plans)]
+            spec = TaskSpec(**plan["spec"])
             name = f"build#{attempt}.{i}"
             slot = await pool.acquire("builder", run_id, name)
             nid = ""
             outcome = "failed"
             try:
-                wt = await worktree.create(manifest, run_id, suffix=f"-{i}")
+                wt = await worktree.create(
+                    manifest, run_id, suffix=f"-{attempt}-{i}", base_ref=state.get("base_ref")
+                )
                 nid = await begin(name, "builder", wt.path)
                 before = guard.snapshot(wt.path)
+                await handoff(
+                    run_id, plan["node"], name, "task_spec", spec.summary or spec.goal,
+                    from_slot=plan.get("slot"), to_slot=slot.name,
+                )
+                if state.get("error"):
+                    await handoff(run_id, "verify:smoke", name, "retry_feedback",
+                                  state["error"], to_slot=slot.name)
                 result = await coding.build(
                     manifest, wt, spec, state.get("error"), run_id, attempt, variant=i
                 )
@@ -230,8 +264,10 @@ def build_graph(manifest: Manifest, run_id: str):
                 return {**c, "passed": False, "score": None, "metrics": {}}
             name = f"verify:smoke#{attempt}.{c['index']}"
             nid = await begin(name, "verifier", c.get("worktree"))
+            await handoff(run_id, f"build#{attempt}.{c['index']}", name,
+                          "candidate", c.get("summary", ""), from_slot=c.get("slot"))
             m = await verify.run(
-                manifest, "smoke", run_id, c["worktree"], attempt
+                manifest, "smoke", run_id, c["worktree"], attempt, candidate=c["index"]
             )
             await end(
                 nid,
@@ -290,6 +326,11 @@ def build_graph(manifest: Manifest, run_id: str):
             "winner": winner,
             "m_smoke": winner.get("metrics", {}),
             "status": "smoke_ok" if winner else "smoke_fail",
+            "failure_stage": "smoke",
+            "error": None if winner else "; ".join(
+                str((c.get("metrics") or {}).get("error") or c.get("error") or "smoke gate failed")
+                for c in results
+            )[:1000],
         }
 
     def route_smoke(state: SwarmState) -> str:
@@ -315,6 +356,8 @@ def build_graph(manifest: Manifest, run_id: str):
         if not w:
             return {"status": "medium_fail", "m_medium": {}}
         nid = await begin("verify:medium", "verifier", w.get("worktree"))
+        await handoff(run_id, f"verify:smoke#{state.get('attempt', 0)}.{w['index']}",
+                      "verify:medium", "selected_candidate", f"smoke score={w.get('score')}")
         m = await verify.run(manifest, "medium", run_id, w["worktree"], state.get("attempt", 0))
         await end(
             nid,
@@ -332,7 +375,7 @@ def build_graph(manifest: Manifest, run_id: str):
             message=f"medium: {'pass' if m.passed else 'fail'} score={m.score}",
             data=m.model_dump(),
         )
-        return {"m_medium": m.model_dump(), "status": "medium_ok" if m.passed else "medium_fail"}
+        return {"m_medium": m.model_dump(), "status": "medium_ok" if m.passed else "medium_fail", "failure_stage": "medium"}
 
     def route_medium(state: SwarmState) -> str:
         return "red" if _metric(state, "m_medium").passed else "giveup"
@@ -370,6 +413,11 @@ def build_graph(manifest: Manifest, run_id: str):
             nid = await begin(name, "red_team")
             outcome = "failed"
             try:
+                await handoff(run_id, "verify:medium", name, "metrics",
+                              f"medium score={m.score}", to_slot=slot.name)
+                await handoff(run_id, f"build#{state.get('attempt', 0)}.{w['index']}", name,
+                              "candidate_diff", w.get("summary", ""),
+                              from_slot=w.get("slot"), to_slot=slot.name)
                 verdict = await red_team.review(
                     manifest,
                     w.get("diff", ""),
@@ -401,6 +449,8 @@ def build_graph(manifest: Manifest, run_id: str):
                     message=f"{label}: {verdict.decision}",
                     data={**verdict.model_dump(), "lens": label, "slot": slot.name},
                 )
+                await handoff(run_id, name, "red_team", "review_verdict",
+                              verdict.decision, from_slot=slot.name)
                 outcome = "done"
                 return {
                     **verdict.model_dump(),
@@ -468,6 +518,7 @@ def build_graph(manifest: Manifest, run_id: str):
             "red": aggregate.model_dump(),
             "red_verdicts": verdicts,
             "status": f"red_{decision}",
+            "failure_stage": "red-team review",
         }
 
     def route_red(state: SwarmState) -> str:
@@ -478,6 +529,7 @@ def build_graph(manifest: Manifest, run_id: str):
         if not w:
             return {"status": "full_fail", "m_full": {}}
         nid = await begin("verify:full", "verifier", w.get("worktree"))
+        await handoff(run_id, "red_team", "verify:full", "review_gate", "approved")
         m = await verify.run(manifest, "full", run_id, w["worktree"], state.get("attempt", 0))
         await end(
             nid,
@@ -495,7 +547,7 @@ def build_graph(manifest: Manifest, run_id: str):
             message=f"full: {'pass' if m.passed else 'fail'} score={m.score}",
             data=m.model_dump(),
         )
-        return {"m_full": m.model_dump(), "status": "full_ok" if m.passed else "full_fail"}
+        return {"m_full": m.model_dump(), "status": "full_ok" if m.passed else "full_fail", "failure_stage": "full"}
 
     def route_full(state: SwarmState) -> str:
         return "publish" if _metric(state, "m_full").passed else "giveup"
@@ -527,7 +579,12 @@ def build_graph(manifest: Manifest, run_id: str):
             "diff": w.get("diff", ""),
             "changed": w.get("changed", []),
         }
+        await handoff(run_id, "verify:full", "publish", "verified_candidate",
+                      f"full score={(state.get('m_full') or {}).get('score')}")
         record = await publisher.publish(run_id, merged, manifest)
+        run = await get_run(run_id)
+        if run and record.get("commit"):
+            await update_run(run_id, cost={**run.cost, "published_ref": record["commit"]})
         await end(nid, "publish", "publisher", "done", detail=str(record)[:5000])
         return {"status": "merged"}
 
@@ -538,6 +595,8 @@ def build_graph(manifest: Manifest, run_id: str):
         nid = await begin("writer", "writer")
         outcome = "failed"
         try:
+            await handoff(run_id, "publish", "writer", "published_run",
+                          "Verified result for report", to_slot=slot.name)
             info = await writer.write_report(run_id, dict(state), manifest)
             await end(nid, "writer", "writer", "done", detail=json.dumps(info)[:2000])
             await emit(
@@ -614,10 +673,10 @@ def build_graph(manifest: Manifest, run_id: str):
     return g.compile(checkpointer=saver)
 
 
-async def execute_run(run_id: str) -> str:
+async def _execute_one(run_id: str) -> tuple[str, str | None]:
     run = await get_run(run_id)
     if run is None:
-        return "missing"
+        return "missing", None
     manifest = load_manifest(run.project)
     graph = build_graph(manifest, run_id)
     await update_run(run_id, status="running")
@@ -629,12 +688,18 @@ async def execute_run(run_id: str) -> str:
         data={"goal": run.goal},
     )
     try:
+        base_ref = await starting_ref(manifest, run)
+        if base_ref:
+            await update_run(run_id, cost={**run.cost, "base_ref": base_ref})
         final = await graph.ainvoke(
             {
                 "run_id": run_id,
                 "project": run.project,
                 "goal": run.goal,
                 "steering": run.steering or "",
+                "search_feedback": run.cost.get("search_feedback", ""),
+                "backtracked_from": run.cost.get("backtracked_from", ""),
+                "base_ref": base_ref,
                 "attempt": 0,
             },
             {"configurable": {"thread_id": run_id}},
@@ -643,7 +708,7 @@ async def execute_run(run_id: str) -> str:
         log.exception("run %s failed", run_id)
         await update_run(run_id, status="failed")
         await bus.publish(run_id, role="orchestrator", kind="error", message=str(exc)[:2000])
-        return "failed"
+        return "failed", None
 
     status = final.get("status", "failed")
     if "__interrupt__" in final:
@@ -652,6 +717,21 @@ async def execute_run(run_id: str) -> str:
     await bus.publish(
         run_id, role="orchestrator", kind="status", message=f"run finished: {status}"
     )
+    child = None
+    if status == "pruned":
+        try:
+            current = await get_run(run_id)
+            if current:
+                child = await backtrack(manifest, current, final)
+        except Exception:
+            log.exception("could not schedule backtrack for %s", run_id)
+    return status, child.id if child else None
+
+
+async def execute_run(run_id: str) -> str:
+    status, child = await _execute_one(run_id)
+    while child:
+        _, child = await _execute_one(child)
     return status
 
 

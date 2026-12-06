@@ -1,0 +1,55 @@
+name: agent-harness
+enabled: true
+description: Improve the harness itself with isolated Git worktrees and regression gates.
+repo: .
+worktree: git
+backend: local
+backtrack_limit: 2
+second_strategist: true
+verify:
+  smoke: >-
+    env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=src
+    "$SWARM_REPO/.venv/bin/python" -m pytest -q
+    tests/test_guard.py tests/test_manifest.py &&
+    echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'
+  medium: >-
+    env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=src
+    "$SWARM_REPO/.venv/bin/python" -m pytest -q &&
+    echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'
+  full: >-
+    env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=src
+    "$SWARM_REPO/.venv/bin/python" -m pytest -q &&
+    (cd web && env -i PATH="$PATH" HOME="$HOME" npm ci --no-audit --no-fund &&
+    env -i PATH="$PATH" HOME="$HOME" npm run build) &&
+    echo '{"passed":true,"score":1.0,"hard_constraints":[{"name":"failing_gates","limit":0,"observed":0,"ok":true}]}'
+allow:
+  - "src/swarm/**"
+  - "web/src/**"
+  - "docs/**"
+deny:
+  - "src/swarm/tools/guard.py"
+  - "src/swarm/tools/verify.py"
+protected:
+  - "tests/**"
+  - "profiles/**"
+  - "pyproject.toml"
+  - "AGENTS.md"
+tiers:
+  smoke: {timeout_s: 60}
+  medium: {timeout_s: 180}
+  full: {timeout_s: 240}
+roles:
+  strategist: true
+  builder: true
+  red_team: true
+  publisher: true
+  writer: false
+score: max
+invariants: |
+  - Only make changes relevant to the run goal.
+  - Do not alter the verifier, security controls, fixtures, or test expectations.
+  - Regression score is a pass/fail gate, not a measure of feature quality.
+  - Red team should judge whether this is a relevant, reproducible code change and
+    whether the reported gate passed. Do not require numeric improvement or physics
+    constraints for this software project.
+  - Published candidates stay on isolated swarm branches; do not merge into main.

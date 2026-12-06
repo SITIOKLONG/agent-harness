@@ -52,7 +52,7 @@ class AgentPool:
     def capacities(self) -> dict[str, int]:
         return {role: len(slots) for role, slots in self._slots.items()}
 
-    async def acquire(self, role: str, run_id: str, node: str) -> Slot:
+    async def acquire(self, role: str, run_id: str, node: str, *, model: str = "") -> Slot:
         sem = self._sems.get(role)
         if sem is None:
             raise ValueError(f"unknown role: {role}")
@@ -67,7 +67,7 @@ class AgentPool:
                 slot.node = node
                 slot.since = datetime.now(UTC)
                 slot.agent_id = await add_agent(
-                    run_id, role, slot.name, node, model=MODEL_LABEL.get(role, "")
+                    run_id, role, slot.name, node, model=model or MODEL_LABEL.get(role, "")
                 )
         except Exception:
             sem.release()

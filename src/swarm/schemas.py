@@ -31,6 +31,8 @@ class Manifest(BaseModel):
     roles: dict[str, bool] = Field(default_factory=dict)
     score: Literal["min", "max"] = "min"
     invariants: str = ""
+    backtrack_limit: int = Field(default=0, ge=0, le=10)
+    second_strategist: bool = False
 
     def tier_timeout(self, tier: str) -> int:
         t = self.tiers.get(tier)

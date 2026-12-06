@@ -1,5 +1,6 @@
 import pytest
 
+from swarm.api.routes import handoffs
 from swarm.db import init_db
 from swarm.graph import execute_run, init_checkpointer
 from swarm.store import create_run, list_nodes
@@ -22,3 +23,13 @@ async def test_mock_run_reaches_merged():
 
     # the guard must never be bypassed by the mock builder
     assert all(n["status"] != "blocked" for n in nodes)
+
+    messages = await handoffs(run.id)
+    assert messages
+    assert all(event["run_id"] == run.id for event in messages)
+    assert any(
+        event["data"]["from_agent"] == "strategize"
+        and event["data"]["to_agent"].startswith("build#")
+        and event["data"]["topic"] == "task_spec"
+        for event in messages
+    )

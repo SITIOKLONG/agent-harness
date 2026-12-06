@@ -34,10 +34,14 @@ async def strategize(
     history: list[dict],
     steering: str,
     manifest: Manifest,
+    search_feedback: str = "",
+    alternative: bool = False,
 ) -> TaskSpec:
     lines = [f"PROJECT: {manifest.name}", f"GOAL: {goal}"]
     if steering:
         lines.append(f"HUMAN STEERING: {steering}")
+    if search_feedback:
+        lines.append(f"STRUCTURED SEARCH FEEDBACK: {search_feedback[:1000]}")
     if manifest.invariants:
         lines.append(f"INVARIANTS:\n{manifest.invariants}")
     lines.append("RECENT RUNS:")
@@ -46,6 +50,11 @@ async def strategize(
             f"- {r.get('id')} status={r.get('status')} best_score={r.get('best_score')}"
         )
     lines.append("ALLOWED PATHS: " + (", ".join(manifest.allow) or "(not restricted)"))
+    if alternative:
+        lines.append("Independent challenger: propose an alternative small approach and a concrete acceptance check.")
+        return await codex_llm.structured(
+            TaskSpec, SYSTEM, "\n".join(lines), model="gpt-6.2-sol", effort="high",
+        )
     user = "\n".join(lines)
 
     if settings.strategist_backend == "codex":

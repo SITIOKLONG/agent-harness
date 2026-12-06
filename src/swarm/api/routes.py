@@ -11,13 +11,14 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sse_starlette.sse import EventSourceResponse
 
+from .. import rsi
 from ..agents import pool
 from ..config import settings
 from ..db import Session
 from ..events import bus
 from ..graph import approve_run, execute_run
 from ..models import EventRow
-from ..profiles import list_manifests, load_manifest
+from ..profiles import ProfileError, list_manifests, load_manifest
 from ..store import (
     create_run,
     get_run,
@@ -60,6 +61,35 @@ def _event(row: EventRow) -> dict:
     }
 
 
+class NewCampaign(BaseModel):
+    goal: str
+    parent_id: str | None = None
+
+
+@router.get("/rsi")
+async def get_rsi():
+    return await rsi.campaign()
+
+
+@router.post("/rsi")
+async def start_rsi(body: NewCampaign):
+    goal = body.goal.strip()
+    if not goal:
+        raise HTTPException(422, "Enter an improvement goal")
+    try:
+        return await rsi.start(goal, body.parent_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/rsi/{campaign_id}/stop")
+async def stop_rsi(campaign_id: str):
+    result = await rsi.stop(campaign_id)
+    if not result:
+        raise HTTPException(404, "Campaign not found")
+    return result
+
+
 @router.get("/health")
 async def health():
     return {"ok": True, "app": settings.app_name}
@@ -77,6 +107,7 @@ async def projects():
                 "backend": m.backend,
                 "worktree": m.worktree,
                 "roles": m.roles,
+                "backtrack_limit": m.backtrack_limit,
                 "tiers": sorted(m.verify.keys()),
             }
         )
@@ -85,9 +116,18 @@ async def projects():
 
 @router.post("/runs")
 async def new_run(body: NewRun):
-    manifest = load_manifest(body.project)
+    try:
+        manifest = load_manifest(body.project)
+    except ProfileError as exc:
+        raise HTTPException(404, str(exc)) from exc
     if not manifest.enabled:
         raise HTTPException(400, f"profile {body.project} is disabled")
+    if body.parent_id:
+        parent = await get_run(body.parent_id)
+        if not parent or parent.project != body.project:
+            raise HTTPException(422, "parent must belong to the same project")
+        if manifest.worktree != "git" or parent.status != "merged" or not parent.cost.get("published_ref"):
+            raise HTTPException(422, "parent must have a published Git commit")
     run = await create_run(body.project, body.goal, body.parent_id)
     asyncio.create_task(execute_run(run.id))
     return run.model_dump()
@@ -96,6 +136,20 @@ async def new_run(body: NewRun):
 @router.get("/runs")
 async def runs(project: str | None = None, limit: int = 50):
     return [r.model_dump() for r in await list_runs(project, limit)]
+
+
+@router.get("/projects/{project}/lineage")
+async def lineage(project: str):
+    return [r.model_dump() for r in await list_runs(project, limit=None)]
+
+
+@router.get("/runs/{run_id}/handoffs")
+async def handoffs(run_id: str):
+    async with Session() as session:
+        stmt = select(EventRow).where(
+            EventRow.run_id == run_id, EventRow.kind == "handoff"
+        ).order_by(EventRow.id)
+        return [_event(row) for row in (await session.scalars(stmt)).all()]
 
 
 @router.get("/runs/{run_id}")

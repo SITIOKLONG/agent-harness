@@ -8,6 +8,11 @@ class SwarmState(TypedDict, total=False):
     project: str
     goal: str
     steering: str
+    base_ref: str | None
+    failure_stage: str
+    search_feedback: str
+    backtracked_from: str
+    plans: list[dict]
     task_spec: dict
     attempt: int
     worktree: str

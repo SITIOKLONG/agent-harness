@@ -24,7 +24,7 @@ function TopBar() {
         ))}
       </nav>
       <div className="top-right">
-        <span className="version">v0.1</span>
+        <span className="version">v3</span>
       </div>
     </header>
   );

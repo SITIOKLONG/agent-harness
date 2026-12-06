@@ -86,3 +86,16 @@ class AgentRow(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class RsiCampaign(Base):
+    __tablename__ = "rsi_campaigns"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    status: Mapped[str] = mapped_column(String(32), default="running")
+    goal: Mapped[str] = mapped_column(Text, default="")
+    iteration: Mapped[int] = mapped_column(Integer, default=0)
+    current_run: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_published: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useEventStream, mergeEvents } from "../hooks";
 import type { Metrics, NodeRun } from "../types";
 import { EventFeed } from "./EventFeed";
+import { MessageGraph } from "./MessageGraph";
 import { Pill } from "./Pill";
 import { RunPipeline } from "./RunPipeline";
 
@@ -31,7 +32,14 @@ export function RunView({ runId }: { runId: string }) {
     queryFn: () => api.events(runId, 300),
     refetchInterval: 10000,
   });
-  const stream = mergeEvents(history.data ?? [], events);
+  const handoffs = useQuery({
+    queryKey: ["handoffs", runId],
+    queryFn: () => api.handoffs(runId),
+    refetchInterval: 4000,
+  });
+  const runEvents = events.filter((ev) => ev.run_id === runId);
+  const directed = mergeEvents(handoffs.data ?? [], runEvents.filter((ev) => ev.kind === "handoff"));
+  const stream = mergeEvents(history.data ?? [], runEvents);
 
   useEffect(() => setSteer(""), [runId]);
 
@@ -59,10 +67,10 @@ export function RunView({ runId }: { runId: string }) {
   const builds = nodes.filter((n) => n.name.startsWith("build#"));
   const smokes = nodes.filter((n) => n.name.startsWith("verify:smoke#"));
   const candidateRows = builds.map((b) => {
-    const idx = b.name.split(".").pop();
+    const candidate = b.name.slice("build#".length);
     return {
       build: b,
-      smoke: smokes.find((s) => s.name.endsWith(`.${idx}`)),
+      smoke: smokes.find((s) => s.name === `verify:smoke#${candidate}`),
     };
   });
   const reviews = verdicts.filter((v) => v.lens && v.lens !== "aggregate");
@@ -219,6 +227,9 @@ export function RunView({ runId }: { runId: string }) {
           <EventFeed events={[...stream].reverse()} height={300} />
         </section>
       </div>
+
+      {handoffs.error && <div className="err small">{String(handoffs.error)}</div>}
+      <MessageGraph key={runId} events={directed} />
 
       <section className="card">
         <div className="card-title">Diff</div>
