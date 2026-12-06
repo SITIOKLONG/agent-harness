@@ -9,10 +9,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import codex_llm, llm
+from . import codex_llm, evolution, llm
 from .config import settings
 from .db import Session, lock_project
-from .models import RsiCampaign, RsiDecision, RsiRoadmap, RsiWork, Run
+from .models import RsiCampaign, RsiDecision, RsiRoadmap, RsiWork, Run, VerdictRow
 from .schemas import ProjectFinding
 
 _lock = asyncio.Lock()
@@ -373,18 +373,19 @@ async def awaiting_review(key: str) -> dict | None:
         return next((_pack(row) for row in rows if row.status == "review" and row.run_id), None)
 
 
-async def resolve_evidence(key: str, work: str, candidate_id: str, assessment) -> str | None:
+async def resolve_evidence(key: str, work: str, candidate_id: str, assessment) -> list[dict]:
     async with _lock, Session() as session:
         await lock_project(session, PROJECT)
         campaign = await _campaign(session, key)
         plan = await session.get(RsiRoadmap, key)
         row = await session.get(RsiWork, (key, work))
         if campaign.status != "running" or not row or row.status != "review" or row.run_id != candidate_id:
-            return  # A stop request or newer review superseded this one.
+            return []  # A stop request or newer review superseded this one.
         candidate = await session.get(Run, candidate_id)
         if (not candidate or candidate.project != PROJECT or not candidate.cost.get("published_ref")
                 or candidate.cost.get("rsi_id") != key or candidate.cost.get("rsi_work") != work
-                or candidate.status != "merged" or candidate.parent_id != plan.accepted_run):
+                or candidate.status != "merged" or candidate.parent_id != plan.accepted_run
+                or (not plan.accepted_run and candidate.cost.get("base_ref") != plan.base_ref)):
             raise Conflict("Evidence candidate does not extend the accepted base")
         checks = assessment.checks
         runner_checks = set(row.evidence.get("verified_checks") or [])
@@ -394,7 +395,15 @@ async def resolve_evidence(key: str, work: str, candidate_id: str, assessment) -
         )
         unresolved = any(x.blocker and x.status != "accepted" for x in await _items(session, key))
         row.evidence = {**row.evidence, "acceptance_review": assessment.model_dump()}
-        if unresolved and not row.blocker:
+        if assessment.verdict == "unavailable":
+            # Preserve the published candidate and canary budget for a fresh independent review.
+            previous = row.evidence.get("review_outage") or {}
+            attempts = previous.get("attempts", 0) + 1 if previous.get("run_id") == candidate_id else 1
+            row.evidence = {**row.evidence, "review_outage": {"run_id": candidate_id, "attempts": attempts}}
+            if attempts >= 2:
+                campaign.status = "paused"
+            action, reason = "review_unavailable", assessment.reason
+        elif unresolved and not row.blocker:
             row.status = "pending"
             action, reason = "deferred", "Project blocker takes priority over this reviewed candidate."
         elif accepted_evidence:
@@ -413,8 +422,20 @@ async def resolve_evidence(key: str, work: str, candidate_id: str, assessment) -
         campaign.note = reason
         _record(session, key, action, reason, work=work, run_id=candidate_id,
                 checks=checks, next_check=assessment.next_check)
+        policies = []
+        if action in {"accepted", "evidence_retry", "blocked"}:
+            baseline = await session.scalar(select(VerdictRow.decision).where(
+                VerdictRow.run_id == candidate_id, VerdictRow.lens == "aggregate",
+            ).order_by(VerdictRow.created_at.desc(), VerdictRow.id.desc()).limit(1))
+            policies = await evolution.observe(
+                session, candidate_id, PROJECT, evolution.scope_for(PROJECT, _pack(row)),
+                accepted=action == "accepted",
+                coverage_miss=assessment.defect == "missing_proof" and row.evidence.get("full_gate_passed") is True,
+                checks=list(row.evidence.get("verified_checks") or []), baseline_approved=baseline == "approve",
+                reason=assessment.reason, patch_digest=assessment.patch_digest, lead_trial=candidate.cost.get("lead_policy"),
+            )
         await session.commit()
-        return action
+        return policies
 
 
 async def next_work(key: str) -> dict | None:

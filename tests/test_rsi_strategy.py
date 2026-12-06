@@ -280,5 +280,72 @@ async def test_independent_reviewer_cannot_cite_unexecuted_check(monkeypatch):
     monkeypatch.setattr(acceptance, "_run", git_show)
     monkeypatch.setattr(acceptance, "_judge", invented_result)
     result = await acceptance.evaluate({"title": "Scope", "acceptance": "Prove separation"}, "candidate")
-    assert result.verdict == "repair"
+    assert result.verdict == "unavailable"
     assert "did not execute" in result.reason
+
+
+@pytest.mark.asyncio
+async def test_acceptance_outage_rechecks_same_candidate_after_resume(monkeypatch):
+    from swarm.rsi_acceptance import Assessment
+
+    key = "resume-independent-review"
+    await seed(key, [work("prove")])
+    builds, reviews = [], []
+
+    async def execute(run_id):
+        builds.append(run_id)
+        await mark_published(run_id, "test_deliverable")
+
+    async def assess(item, run_id):
+        reviews.append(run_id)
+        if len(reviews) <= 2:
+            return Assessment(verdict="unavailable", reason="Provider timed out.")
+        return Assessment(verdict="accept", reason="Checked the actual candidate.", checks=["test_deliverable"])
+
+    monkeypatch.setattr(rsi, "execute_run", execute)
+    monkeypatch.setattr(rsi.rsi_acceptance, "evaluate", assess)
+    monkeypatch.setattr(rsi.settings, "rsi_auto_evidence", True)
+    monkeypatch.setattr(rsi.settings, "rsi_interval_s", 0)
+    await rsi._loop(key, "prove", None, "pinned-base")
+    plan = await strategy.view(key)
+    assert (await rsi.campaign(key))["status"] == "paused"
+    assert plan["items"][0]["status"] == "review"
+    assert plan["items"][0]["evidence"].get("evidence_retries", 0) == 0
+    assert [x["action"] for x in plan["decisions"]].count("review_unavailable") == 2
+    monkeypatch.setattr(rsi, "_launch", lambda *args, **kwargs: None)
+    await rsi.recover_campaigns()  # Repeat the startup path before resuming from disk.
+    await rsi.resume(key)
+    await rsi._loop(key, "prove", None, "pinned-base")
+    assert len(builds) == 1 and reviews == builds * 3
+    assert (await strategy.view(key))["accepted_run"] == builds[0]
+
+
+@pytest.mark.asyncio
+async def test_failed_learning_write_rolls_back_milestone_and_allows_replay(monkeypatch):
+    from swarm import evolution
+    from swarm.rsi_acceptance import Assessment
+
+    key = "transactional-review"
+    await seed(key, [work("prove")])
+    await strategy.next_work(key)
+    run = await candidate(key, work_key="prove")
+    await mark_published(run.id, "test_deliverable")
+    await strategy.finish(key, "prove", run.id, run.id, {"full_gate_passed": True,
+                                                        "verified_checks": ["test_deliverable"]})
+    assessment = Assessment(verdict="accept", reason="Independent check passed.",
+                            checks=["test_deliverable"], patch_digest="fixture")
+
+    async def interrupted(*args, **kwargs):
+        raise RuntimeError("simulated interruption before policy storage")
+
+    monkeypatch.setattr(evolution.settings, "rsi_policy_evolution", True)
+    with monkeypatch.context() as change:
+        change.setattr(evolution, "observe", interrupted)
+        with pytest.raises(RuntimeError, match="interruption"):
+            await strategy.resolve_evidence(key, "prove", run.id, assessment)
+    plan = await strategy.view(key)
+    assert plan["accepted_run"] is None and plan["items"][0]["status"] == "review"
+    await strategy.resolve_evidence(key, "prove", run.id, assessment)
+    await strategy.resolve_evidence(key, "prove", run.id, assessment)
+    assert (await strategy.view(key))["accepted_run"] == run.id
+    assert [s["run_id"] for s in (await evolution.history(strategy.PROJECT))["samples"]].count(run.id) == 1

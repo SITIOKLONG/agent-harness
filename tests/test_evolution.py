@@ -6,13 +6,26 @@ from pathlib import Path
 import pytest
 
 from swarm import evolution, evolution_audit, graph, rsi, rsi_strategy
-from swarm.db import Session, init_db
+from swarm.db import Session, init_db, lock_project
 from swarm.models import RsiCampaign, RsiWork
 from swarm.rsi_acceptance import Assessment
 from swarm.schemas import Manifest, RedVerdict, TaskSpec
 from swarm.store import create_run, get_run, update_run
 
 PROJECT = "agent-harness"
+
+
+@pytest.mark.parametrize(("owner", "expected"), [
+    ("src.swarm.test_acceptance_display.TestMinutes", True),
+    ("src.swarm.test_acceptance_display.TestNested.TestExamples", True),
+    ("src/swarm/test_acceptance_display.py", True),
+    ("test_acceptance_display", True),
+    ("src.swarm.test_acceptance_package.test_unrelated.TestMinutes", False),
+    ("src.swarm.unrelated_test_acceptance_display", False),
+    ("src.swarm.test_generic", False),
+])
+def test_focused_recognizes_executed_module_in_junit_classnames(owner, expected):
+    assert evolution.focused([owner + "::test_acceptance_result"]) is expected
 
 
 def test_red_replay_rejects_rule_that_would_block_a_previous_good_result():
@@ -175,11 +188,13 @@ async def test_duplicate_patch_does_not_count_as_an_independent_holdout(monkeypa
         run = await create_run(project, f"case {idx}", metadata={"evolution_scope": scope})
         await update_run(run.id, status="merged", cost={**run.cost, "published_ref": f"{idx+1}" * 40})
         runs.append(run.id)
-        variations = await evolution.observe(
-            run.id, project, scope, accepted=False, coverage_miss=True,
-            checks=["test_other::test_regression"], baseline_approved=True,
-            reason="Missing independently executed evidence", patch_digest=digest,
-        )
+        async with Session.begin() as session:
+            await lock_project(session, project)
+            variations = await evolution.observe(
+                session, run.id, project, scope, accepted=False, coverage_miss=True,
+                checks=["test_other::test_regression"], baseline_approved=True,
+                reason="Missing independently executed evidence", patch_digest=digest,
+            )
         if idx < 2:
             assert variations == []
     observed = (await evolution.history(project))["policies"]

@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import settings
-from .db import Session
+from .db import Session, lock_project
 from .models import EvolutionAudit, EvolutionPolicy, EvolutionSample, Run
 
 RED_RULE = "require_focused_proof"
@@ -24,7 +25,12 @@ def scope_for(project: str, work: dict) -> str:
 
 
 def focused(checks: Iterable[str]) -> bool:
-    return any("test_acceptance_" in check.split("::", 1)[0].rsplit(".", 1)[-1] for check in checks)
+    # JUnit classnames end in the test module, optionally followed by nested test classes.
+    for check in checks:
+        owner, separator, name = check.partition("::")
+        if separator and name and re.search(r"(?:^|[./])test_acceptance_\w+(?:\.py)?(?:\.[A-Z]\w*)*$", owner):
+            return True
+    return False
 
 
 def replay(candidate: str, positives: list[dict], held_out_misses: list[dict]) -> dict:
@@ -100,6 +106,7 @@ async def red_guard(run_id: str, project: str, checks: list[str]) -> dict | None
 
 async def rollback(project: str, policy_id: int) -> dict:
     async with _lock, Session() as session:
+        await lock_project(session, project)
         policy = await session.get(EvolutionPolicy, policy_id, with_for_update=True)
         if not policy or policy.project != project:
             raise LookupError("Policy not found")
@@ -115,6 +122,7 @@ async def close_failed_trial(project: str, policy_id: int, run_id: str, failed_g
     if not settings.rsi_policy_evolution:
         return None
     async with _lock, Session() as session:
+        await lock_project(session, project)
         trial = await session.get(EvolutionPolicy, policy_id, with_for_update=True)
         run = await session.get(Run, run_id)
         if (not trial or trial.project != project or trial.role != "lead" or trial.status != "trial"
@@ -130,76 +138,72 @@ async def close_failed_trial(project: str, policy_id: int, run_id: str, failed_g
 
 
 async def observe(
-    candidate_id: str, project: str, scope: str, *, accepted: bool, coverage_miss: bool,
+    session: AsyncSession, candidate_id: str, project: str, scope: str, *, accepted: bool, coverage_miss: bool,
     checks: list[str], baseline_approved: bool, reason: str, patch_digest: str, lead_trial: int | None = None,
 ) -> list[dict]:
     """Learn only from a real, distinct publish/acceptance outcome, not a trace or a chat."""
     if not settings.rsi_policy_evolution or not patch_digest or not (accepted or coverage_miss or lead_trial):
         return []
-    async with _lock, Session() as session:
-        run = await session.get(Run, candidate_id)
-        if (not run or run.project != project or run.status != "merged"
-                or not run.cost.get("published_ref") or await session.get(EvolutionSample, candidate_id)):
-            return []
-        if run.cost.get("evolution_scope") not in (None, scope):
-            return []
-        sample = EvolutionSample(run_id=candidate_id, project=project, scope=scope, facts={
-            "outcome": "accepted" if accepted else "coverage_miss" if coverage_miss else "canary_rejected",
-            "focused": focused(checks), "baseline_approved": baseline_approved,
-            "reason": reason[:300], "lead_trial": lead_trial, "patch_digest": patch_digest,
-        })
-        session.add(sample)
-        try:
-            await session.flush()
-        except IntegrityError:
-            return []
-        snapshots = list(await session.scalars(select(EvolutionPolicy).where(
-            EvolutionPolicy.project == project, EvolutionPolicy.scope == scope
-        ).order_by(EvolutionPolicy.id)))
-        examples = list(await session.scalars(select(EvolutionSample).where(
-            EvolutionSample.project == project, EvolutionSample.scope == scope
-        ).order_by(EvolutionSample.created_at, EvolutionSample.run_id).limit(60)))
-        positives = [{"run_id": x.run_id, **x.facts} for x in examples if x.facts["outcome"] == "accepted"]
-        miss_by_patch = {}
-        for x in examples:
-            if (x.facts["outcome"] == "coverage_miss" and x.facts["baseline_approved"]
-                    and x.facts.get("patch_digest")):
-                miss_by_patch.setdefault(x.facts["patch_digest"], {"run_id": x.run_id, **x.facts})
-        misses = list(miss_by_patch.values())
-        changed = []
-        # Do not reuse the discovery example to claim a replay win.
-        if len(misses) >= 2 and not any(x.role == "red_team" for x in snapshots):
+    run = await session.get(Run, candidate_id)
+    if (not run or run.project != project or run.status != "merged"
+            or not run.cost.get("published_ref") or await session.get(EvolutionSample, candidate_id)):
+        return []
+    if run.cost.get("evolution_scope") not in (None, scope):
+        return []
+    sample = EvolutionSample(run_id=candidate_id, project=project, scope=scope, facts={
+        "outcome": "accepted" if accepted else "coverage_miss" if coverage_miss else "canary_rejected",
+        "focused": focused(checks), "baseline_approved": baseline_approved,
+        "reason": reason[:300], "lead_trial": lead_trial, "patch_digest": patch_digest,
+    })
+    session.add(sample)
+    await session.flush()
+    snapshots = list(await session.scalars(select(EvolutionPolicy).where(
+        EvolutionPolicy.project == project, EvolutionPolicy.scope == scope
+    ).order_by(EvolutionPolicy.id)))
+    examples = list(await session.scalars(select(EvolutionSample).where(
+        EvolutionSample.project == project, EvolutionSample.scope == scope
+    ).order_by(EvolutionSample.created_at, EvolutionSample.run_id)))
+    positives = [{"run_id": x.run_id, **x.facts} for x in examples if x.facts["outcome"] == "accepted"]
+    miss_by_patch = {}
+    for x in examples:
+        if (x.facts["outcome"] == "coverage_miss" and x.facts["baseline_approved"]
+                and x.facts.get("patch_digest")):
+            miss_by_patch.setdefault(x.facts["patch_digest"], {"run_id": x.run_id, **x.facts})
+    misses = list(miss_by_patch.values())
+    changed = []
+    # Do not reuse the discovery example to claim a replay win.
+    if len(misses) >= 2 and not any(x.role == "red_team" for x in snapshots):
+        score = replay(RED_RULE, positives, misses[1:])
+        proposed = EvolutionPolicy(
+            project=project, scope=scope, role="red_team", rule=RED_RULE,
+            status="trial" if score["promote"] else "rejected",
+            evidence={"discovered_on": misses[0]["run_id"], **score},
+        )
+        session.add(proposed)
+        changed.append(proposed)
+    if accepted:
+        trial_red = next((x for x in snapshots if x.role == "red_team" and x.status == "trial"), None)
+        if trial_red and len(misses) >= 2:
             score = replay(RED_RULE, positives, misses[1:])
-            proposed = EvolutionPolicy(
-                project=project, scope=scope, role="red_team", rule=RED_RULE,
-                status="trial" if score["promote"] else "rejected",
-                evidence={"discovered_on": misses[0]["run_id"], **score},
-            )
-            session.add(proposed)
-            changed.append(proposed)
-        if accepted:
-            trial_red = next((x for x in snapshots if x.role == "red_team" and x.status == "trial"), None)
-            if trial_red and len(misses) >= 2:
-                score = replay(RED_RULE, positives, misses[1:])
-                trial_red.status = "promoted" if score["promote"] else "rejected"
-                trial_red.evidence = {**trial_red.evidence, **score, "positive_canary": candidate_id}
-                changed.append(trial_red)
-        if len(misses) >= 2 and not any(x.role == "lead" for x in snapshots):
-            proposed = EvolutionPolicy(
-                project=project, scope=scope, role="lead", rule=LEAD_RULE, status="trial",
-                evidence={"incumbent_failures": [m["run_id"] for m in misses[:4]],
-                          "criterion": "the next distinct candidate passes independent milestone acceptance"},
-            )
-            session.add(proposed)
-            changed.append(proposed)
-        if lead_trial:
-            trial = next((x for x in snapshots if x.id == lead_trial and x.role == "lead" and x.status == "trial"), None)
-            if trial and run.cost.get("lead_policy") == lead_trial:
-                anchored = set(trial.evidence.get("incumbent_failures", []))
-                if candidate_id not in anchored and len(anchored) >= 2:
-                    trial.status = "promoted" if accepted and checks else "rejected"
-                    trial.evidence = {**trial.evidence, "canary_run": candidate_id,
-                                      "canary_accepted": accepted, "checks": checks[:12]}
-                    changed.append(trial)
-        await session.commit()
-        return [_view(x) for x in changed]
+            trial_red.status = "promoted" if score["promote"] else "rejected"
+            trial_red.evidence = {**trial_red.evidence, **score, "positive_canary": candidate_id}
+            changed.append(trial_red)
+    if len(misses) >= 2 and not any(x.role == "lead" for x in snapshots):
+        proposed = EvolutionPolicy(
+            project=project, scope=scope, role="lead", rule=LEAD_RULE, status="trial",
+            evidence={"incumbent_failures": [m["run_id"] for m in misses[:4]],
+                      "criterion": "the next distinct candidate passes independent milestone acceptance"},
+        )
+        session.add(proposed)
+        changed.append(proposed)
+    if lead_trial:
+        trial = next((x for x in snapshots if x.id == lead_trial and x.role == "lead" and x.status == "trial"), None)
+        if trial and run.cost.get("lead_policy") == lead_trial:
+            anchored = set(trial.evidence.get("incumbent_failures", []))
+            if candidate_id not in anchored and len(anchored) >= 2:
+                trial.status = "promoted" if accepted and checks else "rejected"
+                trial.evidence = {**trial.evidence, "canary_run": candidate_id,
+                                  "canary_accepted": accepted, "checks": checks[:12]}
+                changed.append(trial)
+    await session.flush()
+    return [_view(x) for x in changed]

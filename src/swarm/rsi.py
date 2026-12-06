@@ -17,7 +17,7 @@ from .messages import handoff
 from .graph import execute_run
 from .models import RsiCampaign, RsiRoadmap, RsiWork, Run
 from .profiles import ProfileError, load_manifest
-from .store import get_run, get_verdict, list_nodes
+from .store import get_run, list_nodes
 from .tools.worktree import resolve_commit
 
 PROJECT = strategy.PROJECT
@@ -173,28 +173,16 @@ async def _loop(
                 lead = await pool.acquire("lead", candidate_id, "lead:acceptance")
                 try:
                     assessment = await rsi_acceptance.evaluate(review_work, candidate_id)
-                    action = await strategy.resolve_evidence(key, review_work["key"], candidate_id, assessment)
-                    if action in {"accepted", "evidence_retry", "blocked"}:
-                        proof = await _gate_evidence(candidate_id, candidate_id)
-                        r = await get_run(candidate_id)
-                        verdict = await get_verdict(candidate_id)
-                        policies = await evolution.observe(
-                            candidate_id, PROJECT, evolution.scope_for(PROJECT, review_work),
-                            accepted=action == "accepted",
-                            coverage_miss=(assessment.defect == "missing_proof" and proof["full_gate_passed"]),
-                            checks=proof["verified_checks"],
-                            baseline_approved=bool(verdict and verdict["lens"] == "aggregate"
-                                                   and verdict["decision"] == "approve"),
-                            reason=assessment.reason, patch_digest=assessment.patch_digest,
-                            lead_trial=r.cost.get("lead_policy") if r else None,
-                        )
-                        for policy in policies:
-                            await bus.publish(candidate_id, role=policy["role"], node="evolution",
-                                              kind="decision",
-                                              message=f"{policy['role']} policy {policy['id']}: {policy['status']}",
-                                              data={"policy": policy})
+                    policies = await strategy.resolve_evidence(key, review_work["key"], candidate_id, assessment)
+                    for policy in policies:
+                        await bus.publish(candidate_id, role=policy["role"], node="evolution",
+                                          kind="decision",
+                                          message=f"{policy['role']} policy {policy['id']}: {policy['status']}",
+                                          data={"policy": policy})
                 finally:
                     await pool.release(lead)
+                if assessment.verdict == "unavailable" and (await campaign(key))["status"] == "running":
+                    await asyncio.sleep(min(30, max(0, settings.rsi_interval_s)))
                 continue
             claim = await task_queue.claim_campaign(key)
             if not claim:
