@@ -1,5 +1,6 @@
 name: mud
 enabled: false
+workflow: paired-research
 description: 6-axis foot-mud model fitting on rl-ip (real profile, disabled by default).
 repo: /home/dataset/jacksit/mud/mud_ws
 worktree: git

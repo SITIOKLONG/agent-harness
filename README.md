@@ -16,7 +16,7 @@ This repository is the **engine**. Each target project supplies a tiny contract
 (`.swarm/manifest.yaml`, `.swarm/verify.sh`, `AGENTS.md`); adding a new project does not change
 the engine.
 
-For a manually launched external research experiment with a same-round control, see [Operator-run research experiments](docs/OPERATOR_ROUNDS.md).
+External research projects can start one paired experiment from **Project → Work → Start one run**. Follow the project Fleet for handoffs and open the run for the reference, oracle, untouched control, candidate measurements and Lead decision. See [Project research protocols and offline execution](docs/OPERATOR_ROUNDS.md).
 
 ## What is in the box
 

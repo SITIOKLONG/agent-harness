@@ -145,3 +145,37 @@ async def test_broken_persistent_backend_never_falls_back(monkeypatch, tmp_path)
     with pytest.raises(RuntimeError, match="Configured sqlite"):
         await graph.init_checkpointer()
     assert graph._saver is None
+
+
+@pytest.mark.asyncio
+async def test_software_lead_cannot_publish_before_full_parent_gate_or_repeat_on_resume(tmp_path, monkeypatch):
+    from swarm import research_round as roles
+
+    _, manifest, _, _ = await fixture(tmp_path, monkeypatch)
+    manifest.workflow = "software"
+    calls = []
+
+    async def role(actor, schema, prompt, payload):
+        calls.append((actor, schema))
+        if schema is roles.Advice:
+            return schema(diagnosis="Gain is too low", hypothesis="Increase gain", falsification="No loss reduction")
+        if schema is TaskSpec:
+            return schema(summary="Raise gain in isolation", focus_files=["gain.txt"])
+        if "work_order" in payload and "full_gate" not in payload:
+            return schema(approved=True, reason="Controlled benchmark")
+        assert payload["full_gate"]["passed"] and min(payload["parent_comparison"]["paired_improvements"].values()) > .3
+        return schema(approved=True, reason="Verified reduced position error across the locked seeds")
+
+    monkeypatch.setattr(roles, "model", role)
+    await init_db()
+    await graph.init_checkpointer()
+    try:
+        run = await create_run(manifest.name, "Reduce position loss")
+        assert await graph.execute_run(run.id) == "waiting_approval"
+        assert [actor for actor, _ in calls] == ["Astra", "Lead", "Astra", "Lead"]
+        names = [n["name"] for n in await list_nodes(run.id)]
+        assert names.index("baseline:full") < names.index("lead:decision")
+        assert await graph.approve_run(run.id) == "merged"
+        assert len(calls) == 4
+    finally:
+        await graph.close_checkpointer()

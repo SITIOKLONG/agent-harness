@@ -91,7 +91,7 @@ def bootstrap(project: Path, upstream: str, port: int) -> Path:
     (local / "codex").mkdir(mode=0o700)
     (profile / "manifest.yaml").write_text(json.dumps({
         "name": "project", "enabled": False, "repo": str(root),
-        "worktree": "git", "backend": "local",
+        "worktree": "git", "backend": "local", "workflow": "software",
     }, indent=2) + "\n")
     values = {
         "INSTANCE_ID": uuid.uuid4().hex,

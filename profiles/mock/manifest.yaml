@@ -1,4 +1,5 @@
 name: mock
+workflow: classic
 enabled: true
 description: Deterministic synthetic profile that exercises every graph path without a GPU.
 repo: profiles/mock/repo

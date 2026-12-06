@@ -10,18 +10,27 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import update
 
-from . import benchmark, cooperative, desk, repair_memory, rsi_strategy, selection_checks, self_review
+from . import (
+    benchmark,
+    cooperative,
+    desk,
+    repair_memory,
+    research_round,
+    rsi_strategy,
+    selection_checks,
+    self_review,
+)
 from .agents import pool
-from .deployment_control import admit
 from .config import settings
 from .db import Session
+from .deployment_control import admit
 from .events import bus
 from .messages import handoff
 from .models import Run
-from .search import backtrack, starting_ref
 from .profiles import load_manifest
 from .roles import publisher, red_team, strategist, writer
-from .schemas import Manifest, Metrics, RedVerdict, TaskSpec
+from .schemas import CooperativePlan, Manifest, Metrics, RedVerdict, TaskSpec
+from .search import backtrack, starting_ref
 from .state import SwarmState
 from .store import (
     add_node,
@@ -131,7 +140,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         outcome = "failed"
         try:
             nid = await begin(node, "lead")
-            challenger = manifest.second_strategist and manifest.builder_mode == "competitive"
+            challenger = manifest.workflow != "software" and manifest.second_strategist and manifest.builder_mode == "competitive"
             assignment = {
                 "project": manifest.name, "base_ref": state.get("base_ref"),
                 "goal": state.get("goal", ""), "mode": manifest.builder_mode, "challenger": challenger,
@@ -155,7 +164,128 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         finally:
             await pool.release(slot, outcome)
 
+    async def software_call(actor, schema, node, instruction, payload, *, sender=None):
+        role, model = {
+            "Lead": ("lead", f"deepseek:{settings.lead_model}"),
+            "Advisor": ("strategist", "codex:gpt-6.2-astra"),
+            "Reviewer": ("red_team", "codex:gpt-6.2-astra"),
+        }[actor]
+        slot = await pool.acquire(role, run_id, node, model=model, project=manifest.name)
+        outcome = "failed"
+        nid = None
+        try:
+            nid = await begin(node, role)
+            if sender:
+                await handoff(
+                    run_id,
+                    sender["node"],
+                    node,
+                    "work_order",
+                    sender["summary"],
+                    from_slot=sender.get("slot"),
+                    from_agent_id=sender.get("agent_id"),
+                    to_slot=slot.name,
+                    to_agent_id=slot.agent_id,
+                )
+            result = await research_round.model(
+                "Lead" if actor == "Lead" else "Astra", schema, instruction, payload
+            )
+            summary = result.model_dump_json()
+            await end(nid, node, role, "done", detail=summary)
+            await emit(node, role, "decision", summary, {"model": model, "slot": slot.name})
+            outcome = "done"
+            return result, {
+                "node": node,
+                "slot": slot.name,
+                "agent_id": slot.agent_id,
+                "summary": summary,
+            }
+        except BaseException as exc:
+            if nid:
+                await end(nid, node, role, "failed", detail=str(exc))
+            raise
+        finally:
+            await pool.release(slot, outcome)
+
+    async def software_plan(state):
+        facts = {
+            "recent_runs": (await recent_runs(manifest.name))[:8],
+            "project": manifest.name,
+            "goal": state.get("goal"),
+            "parent": state.get("base_ref"),
+            "allow": manifest.allow,
+            "protected": manifest.protected,
+            "deny": manifest.deny,
+            "invariants": manifest.invariants,
+            "steering": state.get("steering", ""),
+            "prior_attempts": state.get("repair_memory", []),
+            "backtrack": state.get("search_feedback", ""),
+        }
+        facts["benchmark"] = (
+            manifest.paired_benchmark.model_dump() if manifest.paired_benchmark else None
+        )
+        assignment = state.get("lead_assignment") or {}
+        origin = {
+            "node": "lead:dispatch",
+            "summary": state.get("goal", ""),
+            "slot": assignment.get("from_slot"),
+            "agent_id": assignment.get("from_agent_id"),
+        }
+        advice, sender = await software_call(
+            "Advisor",
+            research_round.Advice,
+            "strategize",
+            "Read the scoped evidence. Diagnose the failure, propose one falsifiable change and a cheap probe.",
+            facts,
+            sender=origin,
+        )
+        schema = CooperativePlan if manifest.builder_mode == "cooperative" else TaskSpec
+        review = None
+        for _ in range(2):
+            spec, lead = await software_call(
+                "Lead",
+                schema,
+                "lead:matrix",
+                "Lock a single-factor work order against the pinned unchanged parent. Include a concrete "
+                "acceptance check and guardrails. For cooperative work, assign exact non-overlapping files and dependencies.",
+                {
+                    **facts,
+                    "diagnosis": advice.model_dump(),
+                    "review": review.model_dump() if review else None,
+                },
+                sender=sender,
+            )
+            spec = spec.model_copy(update={"goal": state.get("goal", "")})
+            review, sender = await software_call(
+                "Reviewer",
+                research_round.Review,
+                "red_team:preflight",
+                "Check scope, single-factor attribution, baseline and whether the proposed acceptance check proves the goal.",
+                {**facts, "work_order": spec.model_dump()},
+                sender=lead,
+            )
+            if review.approved:
+                await handoff(
+                    run_id,
+                    sender["node"],
+                    lead["node"],
+                    "approved_specification",
+                    review.reason,
+                    from_slot=sender["slot"],
+                    from_agent_id=sender["agent_id"],
+                    to_slot=lead["slot"],
+                    to_agent_id=lead["agent_id"],
+                )
+                return {
+                    "task_spec": spec.model_dump(),
+                    "plans": [{**lead, "spec": spec.model_dump()}],
+                    "attempt": 0,
+                }
+        return {"status": "blocked", "error": review.reason}
+
     async def strategize(state: SwarmState):
+        if manifest.workflow == "software":
+            return await software_plan(state)
         history = await recent_runs(manifest.name)
         feedback = state.get("search_feedback", "")
 
@@ -218,7 +348,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             if memory := repair_memory.brief(state.get("repair_memory", [])):
                 spec = spec.model_copy(update={"hints": [*spec.hints, memory]})
             name = f"build#{attempt}.{i}"
-            slot = await pool.acquire("builder", run_id, name, model=coding.builder_backend(i))
+            slot = await pool.acquire("builder", run_id, name, model="codex:gpt-6.2-sol" if manifest.workflow == "software" else coding.builder_backend(i))
             nid = ""
             wt = None
             outcome = "failed"
@@ -535,7 +665,8 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         return {"attempt": attempt, "winner": {}, "candidates": []}
 
     async def paired_check(state: SwarmState, tier: str, m: Metrics) -> tuple[Metrics, dict, Metrics | None]:
-        if not manifest.paired_benchmark or not m.passed:
+        software_parent = manifest.workflow == "software" and manifest.worktree == "git"
+        if not (manifest.paired_benchmark or software_parent) or not m.passed:
             return m, {}, None
         base = state.get("base_ref")
         if not base:
@@ -546,10 +677,18 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         try:
             wt = await worktree.create(manifest, run_id, suffix=f"-baseline-{tier}-{state.get('attempt', 0)}", base_ref=base)
             reference = await verify.run(manifest, tier, run_id, wt.path, state.get("attempt", 0), role="parent")
-            result, error = benchmark.compare(manifest, reference, m)
+            if manifest.paired_benchmark:
+                result, error = benchmark.compare(manifest, reference, m)
+            else:
+                result = {"parent_revision": base, "parent_score": reference.score,
+                          "candidate_score": m.score, "parent_checks": reference.verified_checks,
+                          "candidate_checks": m.verified_checks}
+                error = None if reference.passed else f"Parent gate unavailable or failed: {reference.error}"
+                if any(not constraint.ok for constraint in m.hard_constraints):
+                    error = "Candidate failed a declared hard constraint"
             await end(nid, name, "verifier", "done" if reference.passed else "failed",
                       metrics=reference.model_dump(), score=reference.score, detail=reference.error or "")
-            await emit(node=name, role="verifier", kind="comparison", message=error or "Paired improvement passed",
+            await emit(node=name, role="verifier", kind="comparison", message=error or "Parent and candidate comparison recorded",
                        data={"base_ref": base, **result})
             return m.model_copy(update={"passed": not error, "error": error}), result, reference
         except Exception as exc:
@@ -617,18 +756,23 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             }
 
         m = _metric(state, "m_medium")
-        available_lenses = (red_team.SOFTWARE_LENSES if manifest.name == self_review.PROJECT
+        available_lenses = (red_team.SOFTWARE_LENSES if manifest.workflow == "software" or manifest.name == self_review.PROJECT
                             else RED_LENSES)
         lenses = available_lenses[: max(1, settings.red_team_slots)]
         backends = [
             b.strip() for b in settings.red_team_backends.split(",") if b.strip()
         ] or ["deepseek"]
 
+        if manifest.workflow == "software":
+            backends = ["codex"]
+
         async def one(j: int, lens: str):
             backend = backends[j % len(backends)]
             label = f"{lens}/{backend}"
             name = f"red_team#{j}"
             model = f"codex:{settings.red_team_codex_model}" if backend == "codex" else f"{backend}:{settings.deepseek_model}"
+            if manifest.workflow == "software":
+                model = "codex:gpt-6.2-astra"
             slot = await pool.acquire("red_team", run_id, name, model=model)
             nid = await begin(name, "red_team")
             outcome = "failed"
@@ -802,6 +946,37 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
             return "prune"
         return "writer" if status == "merged" else "end"
 
+    async def lead_select(state: SwarmState):
+        winner = state.get("winner") or {}
+        full = _metric(state, "m_full")
+        comparison = state.get("benchmark_full") or {}
+        if not full.verified_checks and not comparison.get("paired_improvements"):
+            reason = "Full verification supplied neither executed acceptance checks nor a paired benchmark improvement."
+            await emit("lead:decision", "verifier", "decision", reason)
+            return {"status": "pruned", "error": reason}
+        evidence = {
+            "work_order": state["task_spec"],
+            "full_gate": state["m_full"],
+            "parent_comparison": state.get("benchmark_full"),
+            "review": state.get("red"),
+            "changed": winner.get("changed", []),
+            "diff": winner.get("diff", "")[:12000],
+        }
+        decision, _ = await software_call(
+            "Lead",
+            research_round.Review,
+            "lead:decision",
+            "Decide whether the work order was demonstrated by the external evidence. Reject a generic "
+            "green gate without a focused acceptance check or independently measured improvement. "
+            "Explain the specific evidence and the comparison to the parent.",
+            evidence,
+            sender={"node": "verify:full", "summary": "Full gate and parent comparison recorded"},
+        )
+        return {
+            "status": "selected" if decision.approved else "pruned",
+            "error": None if decision.approved else decision.reason,
+        }
+
     async def publish_node(state: SwarmState):
         w = state.get("winner") or {}
         from .evolution import red_guard
@@ -904,22 +1079,27 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
     g.add_node("verify_medium", verify_medium)
     g.add_node("red_team", red_team_node)
     g.add_node("verify_full", verify_full)
+    if manifest.workflow == "software":
+        g.add_node("lead_select", lead_select)
     g.add_node("publish", publish_node)
     g.add_node("writer", write_report_node)
     g.add_node("prune", prune)
     g.add_node("review_failure", review_failure)
 
+    if manifest.workflow == "software":
+        g.add_conditional_edges("lead_select", lambda s: "publish" if s.get("status") == "selected" else "prune",
+                                ["publish", "prune"])
     g.add_edge(START, "lead_dispatch")
     g.add_conditional_edges("lead_dispatch", lambda s: "stop" if s.get("status") == "blocked" else "go",
                             {"stop": END, "go": "strategize"})
     if manifest.builder_mode == "cooperative":
-        g.add_edge("strategize", "cooperate")
+        g.add_conditional_edges("strategize", lambda s: END if s.get("status") == "blocked" else "cooperate", [END, "cooperate"])
         g.add_conditional_edges(
             "cooperate", lambda state: "gate" if state.get("winner") else "end",
             {"gate": "verify_medium", "end": END},
         )
     else:
-        g.add_edge("strategize", "build")
+        g.add_conditional_edges("strategize", lambda s: END if s.get("status") == "blocked" else "build", [END, "build"])
     g.add_conditional_edges("build", route_build, {"verify": "verify_smoke", "retry": "debug", "end": END})
     g.add_conditional_edges(
         "verify_smoke",
@@ -934,7 +1114,7 @@ def build_graph(manifest: Manifest, run_id: str, *, resume_desk=False):
         "red_team", route_red, {"full": "verify_full", "giveup": "prune", "unavailable": "review_failure"}
     )
     g.add_conditional_edges(
-        "verify_full", route_full, {"publish": "publish", "giveup": "prune", "retry": "debug"}
+        "verify_full", route_full, {"publish": "lead_select" if manifest.workflow == "software" else "publish", "giveup": "prune", "retry": "debug"}
     )
     g.add_conditional_edges("publish", route_publish, {"writer": "writer", "prune": "prune", "end": END})
     g.add_edge("writer", END)
@@ -949,6 +1129,9 @@ async def _execute_one(run_id: str) -> tuple[str, str | None]:
     if run is None:
         return "missing", None
     manifest = load_manifest(run.project)
+    if manifest.workflow == "paired-research":
+        from .project_research import execute
+        return await execute(manifest, run), None
     graph = build_graph(manifest, run_id)
     await update_run(run_id, status="running")
     await bus.publish(

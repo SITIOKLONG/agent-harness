@@ -18,7 +18,7 @@ async def _run(project: str, goal: str) -> int:
     print(json.dumps(run.model_dump(mode="json"), indent=2))
     status = await execute_run(run.id)
     print(f"\nstatus: {status}")
-    return 0 if status == "merged" else 1
+    return 0 if status in {"merged", "completed"} else 1
 
 
 def main() -> int:
@@ -50,35 +50,10 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.cmd == "research-round":
-        from .research_round import Round, aggregate_results, digest, execute
+        from .research_round import execute, load_round
 
         try:
-            spec = Round.model_validate_json(args.protocol.read_text())
-            directory = args.protocol.resolve().parent
-            for key in ("repo", "checkpoint", "reference", "oracle", "train_split", "eval_split"):
-                setattr(spec, key, (directory / getattr(spec, key)).resolve())
-            previous = None
-            if args.continue_from:
-                prior = json.loads(args.continue_from.read_text())
-                if prior.get("status") != "completed" or prior.get(
-                    "origin", prior["project"]
-                ) != str(spec.repo):
-                    raise ValueError(
-                        "Continuation must come from a completed round of this project"
-                    )
-                handoff = prior["handoff"]
-                if digest(Path(handoff["checkpoint"])) != handoff["sha256"]:
-                    raise ValueError("Previous winning checkpoint changed")
-                spec.repo, spec.revision, spec.checkpoint = (
-                    Path(handoff["repo"]),
-                    handoff["revision"],
-                    Path(handoff["checkpoint"]),
-                )
-                previous = {
-                    key: prior.get(key)
-                    for key in ("project", "origin", "goal", "base", "decision", "errors")
-                }
-                previous["measurements"] = aggregate_results(prior)
+            spec, previous = load_round(args.protocol, args.continue_from)
             result = asyncio.run(execute(spec, args.out, previous=previous))
             print(json.dumps(result["handoff"], indent=2))
         except (OSError, ValueError, KeyError, RuntimeError) as exc:

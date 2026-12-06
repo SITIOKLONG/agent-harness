@@ -123,7 +123,7 @@ async def review(
     system = BASE + "\n\n" + LENSES.get(lens, f"FOCUS THIS REVIEW: {lens}")
     user = _user(manifest, diff, metrics, parent_score)
 
-    software = manifest.name == settings.rsi_project and not manifest.paired_benchmark
+    software = (manifest.workflow == "software" or manifest.name == settings.rsi_project) and not manifest.paired_benchmark
     if software:
         system = SOFTWARE + f"\nFocus: {lens}"
         user = f"WORK ORDER: {goal}\nITEMS: {work_items or []}\n" + user
@@ -143,14 +143,14 @@ async def review(
                 RedVerdict,
                 system,
                 user,
-                model=settings.red_team_codex_model,
+                model="gpt-6.2-astra" if manifest.workflow == "software" else settings.red_team_codex_model,
                 effort=settings.red_team_effort,
                 workdir=checkout,
             )
         except Exception as exc:
             failure = exc
 
-    if llm_available():
+    if llm_available() and manifest.workflow != "software":
         root = Path(worktree)
 
         async def read_file(path: str) -> str:

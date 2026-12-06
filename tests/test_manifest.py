@@ -33,6 +33,7 @@ def test_self_changes_cannot_rewrite_acceptance_or_approval():
     paths += ("src/swarm/deployment_control.py", "src/swarm/api/host_deployments.py",
               "src/swarm/release_followup.py", "src/swarm/deployment_requests.py",
               "src/swarm/api/project_deployments.py", "scripts/deploy_harness.py")
+    paths += ("src/swarm/research_round.py", "src/swarm/project_research.py", "docs/examples/paired-round/cpu_adapter.py")
     for path in paths:
         with pytest.raises(guard.GuardError):
             guard.check({}, {path: "change"}, allow=profile.allow, deny=profile.deny, protected=profile.protected)

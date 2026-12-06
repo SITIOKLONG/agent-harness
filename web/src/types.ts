@@ -19,6 +19,8 @@ export type Manifest = {
   tiers: string[];
   backtrack_limit: number;
   rsi_enabled?: boolean;
+  workflow?: "classic" | "software" | "paired-research";
+  research_ready?: boolean;
 };
 
 export type Run = {

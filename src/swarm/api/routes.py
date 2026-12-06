@@ -23,6 +23,7 @@ from ..graph import approve_run, execute_run, resume_desk_run
 from ..library import project_library
 from ..models import AgentRow, DeskItem, EventRow, Run
 from ..profiles import ProfileError, list_manifests, load_manifest
+from ..project_research import output_path, protocol_path
 from ..store import (
     create_run,
     get_run,
@@ -243,7 +244,9 @@ async def projects():
             {
                 "name": m.name,
                 "enabled": m.enabled,
-                "rsi_enabled": m.enabled and m.name == rsi.PROJECT,
+                "rsi_enabled": m.enabled and m.workflow != "paired-research" and m.name == rsi.PROJECT,
+                "workflow": m.workflow,
+                "research_ready": m.workflow == "paired-research" and protocol_path(m.name).is_file(),
                 "description": m.description,
                 "backend": m.backend,
                 "worktree": m.worktree,
@@ -331,13 +334,19 @@ async def new_run(body: NewRun):
         raise HTTPException(404, str(exc)) from exc
     if not manifest.enabled:
         raise HTTPException(400, f"profile {body.project} is disabled")
+    research = manifest.workflow == "paired-research"
+    if research and not protocol_path(body.project).is_file():
+        raise HTTPException(409, "The project operator has not installed research-round.json")
     if body.parent_id:
         parent = await get_run(body.parent_id)
         if not parent or parent.project != body.project:
             raise HTTPException(422, "parent must belong to the same project")
-        if manifest.worktree != "git" or parent.status != "merged" or not parent.cost.get("published_ref"):
+        if research:
+            if parent.status != "completed" or parent.cost.get("workflow") != "paired-research":
+                raise HTTPException(422, "Choose a completed research round in this project")
+        elif manifest.worktree != "git" or parent.status != "merged" or not parent.cost.get("published_ref"):
             raise HTTPException(422, "parent must have a published Git commit")
-    run = await create_run(body.project, body.goal, body.parent_id)
+    run = await create_run(body.project, body.goal, body.parent_id, metadata={"workflow":"paired-research"} if research else {})
     asyncio.create_task(execute_run(run.id))
     return run.model_dump()
 
@@ -388,6 +397,20 @@ async def resume_desk(run_id: str):
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"status": status}
+
+
+@router.get("/projects/{project}/research/{run_id}")
+async def research_state(project: str, run_id: str):
+    run = await get_run(run_id)
+    if not run or run.project != project or run.cost.get("workflow") != "paired-research":
+        raise HTTPException(404, "Research round not found in this project")
+    path = output_path(run.id) / "round.json"
+    if not path.is_file():
+        return {"goal":run.goal, "status":run.status, "arms":{}, "events":[], "errors":{"run":run.cost["error"]} if run.cost.get("error") else {}}
+    data = json.loads(path.read_text())
+    if run.status in {"blocked","interrupted"}:
+        data["status"] = run.status
+    return data
 
 
 @router.get("/runs/{run_id}")

@@ -209,7 +209,7 @@ async def opus_summary(state):
                     {
                         "role": "user",
                         "content": json.dumps(
-                            {"arms": state["arms"], "decision": state["decision"]}
+                            {"arms": state["arms"], "admissible": state["admissible"]}
                         ),
                     }
                 ],
@@ -266,7 +266,40 @@ def failure_text(exc):
     return str(exc) or type(exc).__name__
 
 
-async def execute(spec: Round, out: Path, *, previous: dict | None = None):
+def load_round(protocol: Path, continue_from: Path | None = None, *, project_repo: Path | None = None):
+    spec = Round.model_validate_json(protocol.read_text())
+    directory = protocol.resolve().parent
+    for key in ("repo", "checkpoint", "reference", "oracle", "train_split", "eval_split"):
+        setattr(spec, key, (directory / getattr(spec, key)).resolve())
+    if project_repo is not None and spec.repo != project_repo.resolve():
+        raise ValueError("Protocol repository differs from the owning project")
+    previous = None
+    if continue_from:
+        prior = json.loads(continue_from.read_text())
+        if prior.get("status") != "completed" or prior.get(
+            "origin", prior["project"]
+        ) != str(spec.repo):
+            raise ValueError(
+                "Continuation must come from a completed round of this project"
+            )
+        handoff = prior["handoff"]
+        if digest(Path(handoff["checkpoint"])) != handoff["sha256"]:
+            raise ValueError("Previous winning checkpoint changed")
+        spec.repo, spec.revision, spec.checkpoint = (
+            Path(handoff["repo"]),
+            handoff["revision"],
+            Path(handoff["checkpoint"]),
+        )
+        previous = {
+            key: prior.get(key)
+            for key in ("project", "origin", "goal", "base", "decision", "errors")
+        }
+        previous["measurements"] = aggregate_results(prior)
+    return spec, previous
+
+
+async def execute(spec: Round, out: Path, *, previous: dict | None = None, invoke=None, observe=None):
+    invoke = invoke or model
     repo = spec.repo.resolve(strict=True)
     tree = await worktree._run(
         ["git", "-C", str(repo), "ls-tree", "--name-only", spec.revision, "src/swarm/rsi.py"]
@@ -312,12 +345,14 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None):
     }
     state["origin"] = (previous.get("origin") or previous["project"]) if previous else str(repo)
 
-    def event(role, message):
+    async def event(role, message):
         state["events"].append({"time": time.time(), "role": role, "message": message})
         write_json(out / "round.json", state)
+        if observe:
+            await observe(role, message)
 
     write_json(out / "protocol.json", spec.model_dump(mode="json"))
-    event("Operator", "Protocol locked")
+    await event("Operator", "Protocol locked")
     write_report(out / "round.html", state)
     workers = asyncio.Queue()
     for slot in spec.evaluation_slots:
@@ -353,7 +388,7 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None):
             "violations": violations,
             "cases": evidence["cases"],
         }
-        event("Verifier", f"{label} evaluated at {step}")
+        await event("Verifier", f"{label} evaluated at {step}")
 
     async def arm(label, slot, assignment):
         dest = out / label
@@ -372,7 +407,7 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None):
                 ["git", "-C", str(dest), "ls-files", "--error-unmatch", "--", spec.factors[label]]
             )
             source = target.read_text()
-            edit = await model(
+            edit = await invoke(
                 "Sol",
                 Edit,
                 "Implement only the specified single factor. Return one unique literal replacement in the supplied source.",
@@ -458,7 +493,7 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None):
                         or speed < spec.min_steps_per_second
                     ):
                         raise ValueError("Training throughput missing or below the locked minimum")
-                    event("Worker", f"{label} step {step} on {slot}, {speed:g} steps/s")
+                    await event("Worker", f"{label} step {step} on {slot}, {speed:g} steps/s")
                     evaluations.create_task(evaluate(label, step, artifact))
                     checkpoint, previous_step = artifact, step
         finally:
@@ -488,16 +523,16 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None):
         for factor, rel in spec.factors.items():
             source = await worktree._run(["git", "-C", str(repo), "show", f"{spec.revision}:{rel}"])
             evidence["factors"][factor] = {"path": rel, "current_source": source[:6000]}
-        advice = await model(
+        advice = await invoke(
             "Astra",
             Advice,
             "Read-only diagnosis. Ground the falsifiable hypothesis in the frozen CTRL source and propose a cheap probe.",
             {**evidence, "previous": previous},
         )
-        event("Astra", advice.model_dump())
+        await event("Astra", advice.model_dump())
         review = None
         for _ in range(2):
-            matrix = await model(
+            matrix = await invoke(
                 "Lead",
                 Matrix,
                 "Choose single-factor arms with explicit CTRL, intervention and terminal acceptance. Address any prior review.",
@@ -514,14 +549,14 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None):
                 or len(labels) >= len(spec.slots)
             ):
                 raise ValueError("Lead selected duplicate, unknown, or unresourced factors")
-            event("Lead", matrix.model_dump())
-            review = await model(
+            await event("Lead", matrix.model_dump())
+            review = await invoke(
                 "Astra",
                 Review,
                 "Review the proposed experiment against the locked baseline, fairness, leakage, confounders and feasibility.",
                 {**evidence, "matrix": matrix.model_dump(), "advice": advice.model_dump()},
             )
-            event("Astra", review.model_dump())
+            await event("Astra", review.model_dump())
             if review.approved:
                 break
         if not review.approved:
@@ -605,7 +640,27 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None):
             for n, rows in aggregate_results(state).items()
             if n in ["CTRL", *labels]
         }
-        decision = await model(
+        if spec.visual_reporter or settings.visual_opus_model:
+            try:
+                if spec.visual_reporter:
+                    report = await adapter(
+                        spec.visual_reporter,
+                        {
+                            "action": "visual-report",
+                            "results": state["arms"],
+                            "admissible": allowed,
+                        },
+                        spec.timeout_s,
+                    )
+                else:
+                    report = {"summary": await opus_summary(state)}
+                if not isinstance(report.get("summary"), str):
+                    raise TypeError("Visual report requires a text summary")
+                state["visual_summary"] = report["summary"][:4000]
+            except Exception as exc:
+                await event("Visualization", f"Report unavailable: {exc}")
+        await event("Visualization", "Final comparison ready")
+        decision = await invoke(
             "Lead",
             Decision,
             "Select exactly one admissible name. A higher (less negative) score is better. "
@@ -648,31 +703,12 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None):
             raise ValueError("Selected artifact or revision differs from evaluated evidence")
         state["handoff"] = handoff
         state["decision"] = decision.model_dump()
-        if spec.visual_reporter or settings.visual_opus_model:
-            try:
-                if spec.visual_reporter:
-                    report = await adapter(
-                        spec.visual_reporter,
-                        {
-                            "action": "visual-report",
-                            "results": state["arms"],
-                            "decision": state["decision"],
-                        },
-                        spec.timeout_s,
-                    )
-                else:
-                    report = {"summary": await opus_summary(state)}
-                if not isinstance(report.get("summary"), str):
-                    raise TypeError("Visual report requires a text summary")
-                state["visual_summary"] = report["summary"][:4000]
-            except Exception as exc:
-                event("Visualization", f"Report unavailable: {exc}")
         state["status"] = "completed"
-        event("Lead", decision.model_dump())
+        await event("Lead", decision.model_dump())
         write_report(out / "round.html", state)
         return state
     except BaseException as exc:
         state["status"] = "blocked"
-        event("Operator", failure_text(exc))
+        await event("Operator", failure_text(exc))
         write_report(out / "round.html", state)
         raise

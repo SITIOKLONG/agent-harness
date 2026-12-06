@@ -344,6 +344,8 @@ body {
   .hero { padding: 24px 20px; }
   .sec-card { padding: 20px 18px; }
 }
+.round-only header, .round-only main > :not(#round-panel) { display: none; }
+.round-only .container { padding: 0; }
 </style>
 </head>
 <body>
@@ -887,6 +889,43 @@ body {
     add("p", [round.status, round.base, round.decision?.selection, round.decision?.reason].filter(Boolean).join(" · "));
     if (round.primary) add("p", round.primary + (zh ? "（越高越好），同輪 CTRL 最低改善幅度 " : " (higher is better), minimum same-round gain ") + round.min_gain);
     if (round.visual_summary) add("p", round.visual_summary);
+    const trajectories = Object.entries(round.arms).map(([name, steps]) => ({
+      name, points: Object.entries(steps).map(([step, sample]) => ({
+        x: Number(step), y: sample.metrics?.nominal?.mean,
+      })).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)).sort((a,b) => a.x-b.x),
+    })).filter(series => series.points.length >= 2);
+    if (trajectories.length) {
+      const figure = add("figure", "");
+      const caption = add("figcaption", zh ? "標準環境平均分數隨訓練步數變化" : "Mean nominal score by training step", figure);
+      const points = trajectories.flatMap(series => series.points);
+      const minX = Math.min(...points.map(p => p.x)), maxX = Math.max(...points.map(p => p.x));
+      const minY = Math.min(...points.map(p => p.y)), maxY = Math.max(...points.map(p => p.y));
+      const x = value => 70 + 420 * (value - minX) / (maxX - minX || 1);
+      const y = value => 145 - 115 * (value - minY) / (maxY - minY || 1);
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 530 175");
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", caption.textContent);
+      svg.style.cssText = "width:100%;max-width:680px;display:block";
+      figure.append(svg);
+      function element(tag, attrs, value) {
+        const el = document.createElementNS(ns, tag);
+        Object.entries(attrs).forEach(([key, val]) => el.setAttribute(key, val));
+        if (value !== undefined) el.textContent = value;
+        svg.append(el);
+      }
+      element("path",{d:"M70 24V145H494",fill:"none",stroke:"#94a3b8"});
+      for (const v of new Set([minY,maxY])) element("text",{x:3,y:y(v)+4,"font-size":12},v.toFixed(3));
+      for (const v of [minX,maxX]) element("text",{x:x(v),y:166,"text-anchor":"middle","font-size":12},v);
+      trajectories.forEach(({name,points}, index) => {
+        const color = ["#0f766e","#1d4ed8","#6d28d9","#b45309","#be123c"][index % 5];
+        element("polyline",{points:points.map(p => x(p.x)+","+y(p.y)).join(" "),fill:"none",stroke:color,"stroke-width":2});
+        points.forEach(p => element("circle",{cx:x(p.x),cy:y(p.y),r:3,fill:color}));
+        const legend = add("span",name,figure);
+        legend.style.cssText = "margin-right:1em;font-weight:700;color:" + color;
+      });
+    }
     const wrap = add("div", ""); wrap.className = "table-scroll";
     const table = add("table", "", wrap); table.className = "eval-table";
     const head = add("tr", "", table.createTHead());
@@ -922,14 +961,22 @@ body {
     try { receive(JSON.parse(await file.text())); }
     catch (e) { round = null; roundError = e.message; drawRound(); }
   };
-  if (location.protocol.startsWith("http") && new URLSearchParams(location.search).has("live")) {
+  const params = new URLSearchParams(location.search);
+  const scoped = params.has("project") && params.has("run");
+  if (scoped) {
+    $("round-file").hidden = true;
+    $("round-label").hidden = true;
+  }
+  if (scoped && params.has("embed")) document.body.classList.add("round-only");
+  if (location.protocol.startsWith("http") && (scoped || params.has("live"))) {
+    const source = scoped ? "/api/projects/" + encodeURIComponent(params.get("project")) + "/research/" + encodeURIComponent(params.get("run")) : "round.json";
     const poll = async () => {
       try {
-        const res = await fetch("round.json", {cache:"no-store"});
+        const res = await fetch(source, {cache:"no-store"});
         if (!res.ok) throw Error("HTTP " + res.status);
         receive(await res.json());
       } catch (e) { round = null; roundError = e.message; drawRound(); }
-      if (!round || !["completed", "blocked"].includes(round.status)) setTimeout(poll, 3000);
+      if (!round || !["completed", "blocked", "interrupted", "failed"].includes(round.status)) setTimeout(poll, 3000);
     };
     poll();
   }

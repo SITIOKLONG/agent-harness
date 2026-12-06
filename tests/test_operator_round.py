@@ -134,3 +134,68 @@ async def test_lead_uses_deepseek_and_rejected_preflight_dispatches_no_workers(
     spec.eval_split.write_text(spec.train_split.read_text())
     with pytest.raises(ValueError, match="share source groups"):
         await run.execute(spec, tmp_path / "other")
+
+
+@pytest.mark.asyncio
+async def test_project_run_api_records_fleet_handoffs_and_scoped_measurements(tmp_path, monkeypatch):
+    import asyncio
+
+    import httpx
+    import yaml
+
+    from swarm.api.main import app
+    from swarm.config import settings
+    from swarm.db import init_db
+
+    await init_db()
+    spec = sample(tmp_path)
+    profiles = tmp_path / "profiles"
+    project = profiles / "trial"
+    project.mkdir(parents=True)
+    monkeypatch.setattr(settings, "profiles_dir", str(profiles))
+    monkeypatch.setattr(settings, "runs_dir", str(tmp_path / "results"))
+    (project / "manifest.yaml").write_text(yaml.safe_dump({
+        "name": "trial", "repo": str(spec.repo), "worktree": "git",
+        "workflow": "paired-research", "allow": ["learning_rate.txt"],
+    }))
+    calls = []
+
+    async def dispatch(actor, schema, prompt, payload):
+        calls.append((actor, schema))
+        if schema is run.Advice:
+            return schema(diagnosis="Slow convergence", hypothesis="Increase rate", falsification="No gain")
+        if schema is run.Matrix:
+            return schema(reason="One factor", arms=[run.Arm(factor="learning-rate", specification="Increase rate")])
+        if schema is run.Review:
+            return schema(approved=True, reason="Paired samples")
+        if schema is run.Edit:
+            return schema(summary="Increase rate", original="0.01", replacement="0.2")
+        assert payload["allowed"] == ["learning-rate"]
+        return schema(selection="learning-rate", reason="Higher paired performance")
+
+    monkeypatch.setattr(run, "model", dispatch)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        request = {"project":"trial", "goal":""}
+        assert (await client.post("/api/runs", json=request)).status_code == 409
+        (project / "research-round.json").write_text(spec.model_dump_json())
+        response = await client.post("/api/runs", json=request)
+        assert response.status_code == 200, response.text
+        rid = response.json()["id"]
+        path = f"/api/projects/trial/research/{rid}"
+        async with asyncio.timeout(40):
+            while True:
+                result = (await client.get(f"/api/runs/{rid}")).json()["run"]
+                if result["status"] not in {"running", "queued"}:
+                    break
+                await asyncio.sleep(.05)
+        assert result["status"] == "completed", result
+        assert result["goal"] == spec.goal
+        report = (await client.get(path)).json()
+        assert report["decision"]["selection"] == "learning-rate"
+        assert len(report["arms"]["CTRL"]["8"]["cases"]) == len(spec.cases)
+        assert (await client.get(f"/api/projects/unrelated/research/{rid}")).status_code == 404
+        messages = (await client.get(f"/api/runs/{rid}/handoffs")).json()
+        assert len(messages) >= 4
+        assert all(event["data"]["to_agent_id"] for event in messages)
+        assert all(event["data"]["from_agent_id"] for event in messages if event["data"]["topic"] == "research_assignment")
+        assert [actor for actor, _ in calls] == ["Astra", "Lead", "Astra", "Sol", "Lead"]

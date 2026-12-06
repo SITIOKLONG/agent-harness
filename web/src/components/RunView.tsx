@@ -144,7 +144,15 @@ export function RunView({ runId, showHandoffGraph = true }: { runId: string; sho
         {evolution.error && <p className="err small">{String(evolution.error)}</p>}
       </section>}
 
-      <section className="card">
+      {run.cost.workflow === "paired-research" ? (
+        <section className="card">
+          <div className="card-title">Experiment evidence
+            <a className="link" href={`/rsi-architecture.html?project=${encodeURIComponent(run.project)}&run=${encodeURIComponent(run.id)}#round-panel`}>Full report ↗</a>
+          </div>
+          <iframe title="Paired measurements and Lead decision" style={{width:"100%", height:"64vh", border:0}}
+            src={`/rsi-architecture.html?embed=1&project=${encodeURIComponent(run.project)}&run=${encodeURIComponent(run.id)}`}/>
+        </section>
+      ) : <><section className="card">
         <div className="card-title">
           Candidates
           <span className="muted mono">{candidateRows.length} builders</span>
@@ -245,8 +253,9 @@ export function RunView({ runId, showHandoffGraph = true }: { runId: string; sho
         </section>
       </div>
 
+      </>}
       <div className="grid two">
-        <section className="card">
+        {run.cost.workflow !== "paired-research" && <section className="card">
           <div className="card-title">Steering</div>
           <textarea
             className="input area"
@@ -265,7 +274,7 @@ export function RunView({ runId, showHandoffGraph = true }: { runId: string; sho
               </>
             )}
           </div>
-        </section>
+        </section>}
 
         <section className="card">
           <div className="card-title">Live events <span className={connected ? "live on" : "live"}>{connected ? "streaming" : "offline"}</span></div>
@@ -277,10 +286,10 @@ export function RunView({ runId, showHandoffGraph = true }: { runId: string; sho
       {showHandoffGraph ? <RunHandoffs key={runId} events={directed} project={run.project} />
         : <Link className="link small" to={`/r/${encodeURIComponent(runId)}#handoffs`}>Open this run’s directed handoffs ↗</Link>}
 
-      <section className="card">
+      {run.cost.workflow !== "paired-research" && <section className="card">
         <div className="card-title">Diff</div>
         <pre className="diff">{diffNode?.diff || "no diff yet"}</pre>
-      </section>
+      </section>}
     </div>
   );
 }

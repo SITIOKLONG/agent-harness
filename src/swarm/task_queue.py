@@ -29,6 +29,8 @@ def _status(task: QueueTask, run: Run | None, manifest: Manifest) -> str:
         return "pending"
     if run and run.status in ACTIVE:
         return "running"
+    if run and run.status == "completed" and run.cost.get("workflow") == "paired-research":
+        return "completed"
     if run and run.status == "merged" and (
         manifest.worktree != "git" or (run.cost or {}).get("published_ref")
     ):
@@ -150,7 +152,12 @@ async def advance(
                         if task.id not in held and _status(task, run, manifest) == "pending"), None)
         if pending is not None:
             parent = None
-            if manifest.worktree == "git":
+            if manifest.workflow == "paired-research":
+                parent = await session.scalar(select(Run.id).where(
+                    Run.project == project, Run.status == "completed",
+                    Run.cost["workflow"].as_string() == "paired-research",
+                ).order_by(Run.updated_at.desc(), Run.id.desc()).limit(1))
+            elif manifest.worktree == "git":
                 parent = await session.scalar(select(Run.id).where(
                     Run.project == project, Run.status == "merged",
                     Run.cost["published_ref"].as_string() != "",
@@ -159,7 +166,7 @@ async def advance(
                 ).order_by(Run.updated_at.desc(), Run.id.desc()).limit(1))
             run_id = uuid.uuid4().hex[:12]
             session.add(Run(id=run_id, project=project, goal=pending.goal, parent_id=parent,
-                            cost={"queue_task_id": pending.id}))
+                            cost={"queue_task_id": pending.id, "workflow": manifest.workflow}))
             await session.flush()
             pending.run_id = run_id
     if run_id:

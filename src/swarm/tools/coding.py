@@ -157,6 +157,8 @@ async def _codex(
         "--json",
         "-",
     ]
+    if manifest.workflow == "software":
+        args[-1:-1] = ["-m", "gpt-6.2-sol"]
     if settings.codex_extra_args:
         args[1:1] = shlex.split(settings.codex_extra_args)
 
@@ -234,7 +236,7 @@ async def build(
     attempt: int,
     variant: int = 0,
 ) -> BuildResult:
-    backend = builder_backend(variant)
+    backend = "codex" if manifest.workflow == "software" else builder_backend(variant)
     if backend == "mock":
         if manifest.paired_benchmark:
             raise BuilderUnavailable("A research benchmark requires a real builder, not mock")

@@ -290,7 +290,7 @@ def test_release_fleet(tmp_path):
                 "print(json.dumps(dict(passed=True, score=1)))"
             )
             profile.write_text(json.dumps(dict(
-                json.loads(profile.read_text()), enabled=True, builder_mode="cooperative",
+                json.loads(profile.read_text()), enabled=True, workflow="classic", builder_mode="cooperative",
                 external_workers=name == "beta", allow=["*.txt"],
                 roles={"red_team": False, "writer": False},
                 verify=dict.fromkeys(("smoke", "medium", "full"),

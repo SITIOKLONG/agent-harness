@@ -28,6 +28,7 @@ def load_manifest(name: str) -> Manifest:
         if candidate.exists():
             data = yaml.safe_load(candidate.read_text()) or {}
             data.setdefault("name", name)
+            data.setdefault("workflow", "software")
             manifest = Manifest(**data)
             if installed:
                 root = Path.cwd().parent

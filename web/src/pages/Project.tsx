@@ -21,6 +21,8 @@ export default function Project() {
   const navigate = useNavigate();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const project = (projects.data ?? []).find((p) => p.name === name);
+  const research = project?.workflow === "paired-research";
+  const canStart = project?.enabled && (!research || project.research_ready);
   const selfProject = project?.rsi_enabled ?? name === "agent-harness";
   const campaign = useQuery({
     queryKey: ["rsi"],
@@ -62,7 +64,7 @@ export default function Project() {
   });
 
   const start = useMutation({
-    mutationFn: () => api.start(name, goal || "improve the measured score", parentId),
+    mutationFn: () => api.start(name, goal.trim() || (research ? "" : "improve the measured score"), parentId),
     onSuccess: (run) => {
       navigate(`/r/${encodeURIComponent(run.id)}`);
       setGoal("");
@@ -81,6 +83,7 @@ export default function Project() {
         </div>
         <div className="hero-right">
           {project && <Pill status={project.enabled ? "enabled" : "disabled"} />}
+          <a className="link" href="/rsi-architecture.html">Workflow design</a>
           <Link className="link" to={`/p/${encodeURIComponent(name)}/library`}>Results library</Link>
         </div>
       </section>
@@ -101,7 +104,7 @@ export default function Project() {
       </>}
       {section === "release" && project && selfProject && <DeploymentPanel key={name} project={name} />}
       {section === "work" && <div id="work">
-      <ProjectQueue key={name} project={name} enabled={!!project?.enabled} />
+      <ProjectQueue key={name} project={name} enabled={!!canStart} />
 
       {selfProject && (
         <section className="card rsi-control" aria-label="Improvement campaign">
@@ -129,26 +132,27 @@ export default function Project() {
 
       <section className="card">
         <div className="card-title">{selfProject ? "Goal and branch base" : "Start a run"}</div>
+        {research && <p className="muted">{project?.research_ready ? "Run one experiment against the untouched control. Leave the goal blank to use the project protocol." : "The project operator must install research-round.json before starting an experiment."}</p>}
         <div className="row">
           <input
             className="input"
-            placeholder="goal, e.g. lower fz_rmse without touching the verifier"
+            aria-label="Run goal" placeholder={research ? "Use the protocol goal" : "Goal for this run"}
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !start.isPending && project?.enabled) start.mutate();
+              if (e.key === "Enter" && !start.isPending && canStart) start.mutate();
             }}
           />
           {project?.worktree === "git" && (
             <select className="input" aria-label="Branch base" value={parentId}
               onChange={(e) => setParentId(e.target.value)}>
-              <option value="">Current Git HEAD</option>
-              {(runs.data ?? []).filter((r) => r.status === "merged" && r.cost.published_ref).map((r) =>
-                <option key={r.id} value={r.id}>Published run {r.id}</option>
+              <option value="">{research ? "Protocol starting checkpoint" : "Current Git HEAD"}</option>
+              {(runs.data ?? []).filter((r) => research ? r.status === "completed" && r.cost.workflow === "paired-research" : r.status === "merged" && r.cost.published_ref).map((r) =>
+                <option key={r.id} value={r.id}>{research ? "Completed round" : "Published run"} {r.id}</option>
               )}
             </select>
           )}
-          <button className="btn" disabled={start.isPending || !project?.enabled} onClick={() => start.mutate()}>
+          <button className="btn" disabled={start.isPending || !canStart} onClick={() => start.mutate()}>
             {start.isPending ? "starting…" : "Start one run"}
           </button>
         </div>

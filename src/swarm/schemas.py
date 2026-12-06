@@ -33,6 +33,7 @@ class Manifest(BaseModel):
     enabled: bool = True
     description: str = ""
     repo: str | None = None
+    workflow: Literal["classic", "software", "paired-research"] = "classic"
     worktree: Literal["copy", "git"] = "copy"
     backend: Literal["local", "worker"] = "local"
     worker_url: str = ""
