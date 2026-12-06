@@ -53,6 +53,17 @@ the metric did not beat the parent, or a hard constraint failed.
 
 ## 4. Add a new project (no engine changes)
 
+Quick path:
+
+```bash
+# from the harness repo
+scripts/new_project.sh myproject /absolute/path/to/myproject
+# then edit /absolute/path/to/myproject/.swarm/verify.py
+```
+
+That creates `profiles/myproject/manifest.yaml`, the project's `.swarm/` contract, and
+`AGENTS.md`. The manual version is below.
+
 A project supplies three files:
 
 ```

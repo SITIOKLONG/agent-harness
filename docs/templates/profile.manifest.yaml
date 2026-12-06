@@ -1,0 +1,35 @@
+name: __NAME__
+enabled: true
+description: Describe what this project measures.
+repo: __REPO__
+worktree: git
+backend: local
+verify:
+  smoke: bash .swarm/verify.sh smoke
+  medium: bash .swarm/verify.sh medium
+  full: bash .swarm/verify.sh full
+allow:
+  - "src/**"
+deny:
+  - "data/**"
+  - "src/hardware/**"
+protected:
+  - ".swarm/**"
+  - "src/eval/**"
+tiers:
+  smoke:
+    timeout_s: 120
+  medium:
+    timeout_s: 900
+  full:
+    timeout_s: 3600
+roles:
+  strategist: true
+  builder: true
+  red_team: true
+  publisher: true
+score: min
+invariants: |
+  - The verifier, evaluation code and held-out data are read-only.
+  - Only files in the allow-list may change.
+  - A change must be explainable in one sentence.
