@@ -1,0 +1,39 @@
+name: mock
+enabled: true
+description: Deterministic synthetic profile that exercises every graph path without a GPU.
+repo: profiles/mock/repo
+worktree: copy
+backend: local
+verify:
+  smoke: bash .swarm/verify.sh smoke
+  medium: bash .swarm/verify.sh medium
+  full: bash .swarm/verify.sh full
+allow:
+  - "reward.py"
+  - "model.py"
+  - "notes/**"
+deny:
+  - ".swarm/**"
+  - "data/**"
+protected:
+  - ".swarm/verify.sh"
+  - ".swarm/verify.py"
+  - "AGENTS.md"
+tiers:
+  smoke:
+    timeout_s: 60
+  medium:
+    timeout_s: 120
+  full:
+    timeout_s: 180
+roles:
+  strategist: true
+  builder: true
+  red_team: true
+  publisher: true
+score: min
+invariants: |
+  - .swarm/ (the verifier) is read-only. Never edit it.
+  - Only reward.py, model.py and notes/** may change.
+  - Never read the metrics file or hard-code a score.
+  - A change must be explainable in one sentence.

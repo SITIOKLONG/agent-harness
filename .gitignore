@@ -1,0 +1,28 @@
+# python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# runtime state
+swarm.db
+swarm.db-*
+*swarm.db
+runs/
+runs_test/
+checkpoints.db
+*.log
+
+# secrets
+.env
+.env.local
+
+# node
+web/node_modules/
+web/dist/
+web/.vite/
+
+# os
+.DS_Store

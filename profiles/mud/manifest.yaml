@@ -1,0 +1,47 @@
+name: mud
+enabled: false
+description: 6-axis foot-mud model fitting on rl-ip (real profile, disabled by default).
+repo: /home/dataset/jacksit/mud/mud_ws
+worktree: git
+backend: worker
+worker_url: http://10.243.196.235:9000
+verify:
+  smoke: bash .swarm/verify.sh smoke
+  medium: bash .swarm/verify.sh medium
+  full: bash .swarm/verify.sh full
+allow:
+  - "scripts/fit_multi.py"
+  - "scripts/mud_torch.py"
+  - "scripts/fit6.py"
+  - "scripts/mud_model6.py"
+deny:
+  - "scripts/mud_data.py"
+  - "scripts/eval6.py"
+  - "scripts/eval_walk6.py"
+  - "mud_experiments/**"
+  - "mud_Lc5/**"
+  - "mud_20261124/**"
+protected:
+  - ".swarm/**"
+  - "scripts/mud_data.py"
+  - "scripts/eval6.py"
+  - "scripts/eval_walk6.py"
+tiers:
+  smoke:
+    timeout_s: 300
+  medium:
+    timeout_s: 2400
+  full:
+    timeout_s: 9000
+roles:
+  strategist: true
+  builder: true
+  red_team: true
+  publisher: true
+score: min
+invariants: |
+  - The 10 walking sequences are held out. They must never enter fitting.
+  - The 18 parameters must stay inside the published bounds.
+  - Never change mud_data.py or the eval scripts.
+  - Every improvement must survive seed variance; report seeds.
+  - Hard constraints: no NaN, no data leakage, no bound pinning.

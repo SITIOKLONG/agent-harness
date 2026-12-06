@@ -1,0 +1,10 @@
+# Edge for the dashboard. Generate a password hash with:
+#   caddy hash-password --plaintext 'your-password'
+# then replace the placeholder below.
+:8080 {
+	basic_auth {
+		admin $2a$14$REPLACE_WITH_A_REAL_HASH
+	}
+
+	reverse_proxy 127.0.0.1:8000
+}

@@ -1,0 +1,18 @@
+[Unit]
+Description=agent-harness control plane (LangGraph + API + dashboard)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ethenj
+Group=ethenj
+WorkingDirectory=/home/ethenj/agent-harness
+EnvironmentFile=/home/ethenj/agent-harness/.env
+ExecStart=/home/ethenj/agent-harness/.venv/bin/python -m uvicorn swarm.api.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+import pytest
+
+from swarm.db import init_db
+from swarm.graph import execute_run, init_checkpointer
+from swarm.store import create_run, list_nodes
+
+
+@pytest.mark.asyncio
+async def test_mock_run_reaches_merged():
+    await init_db()
+    await init_checkpointer()
+    run = await create_run("mock", "reduce fz_rmse")
+    status = await execute_run(run.id)
+    assert status in {"merged", "pruned", "blocked"}
+
+    nodes = await list_nodes(run.id)
+    names = {n["name"] for n in nodes}
+    assert "strategize" in names
+    assert "build#0" in names
+    assert "verify:smoke" in names
+
+    # the guard must never be bypassed by the mock builder
+    assert all(n["status"] != "blocked" for n in nodes)

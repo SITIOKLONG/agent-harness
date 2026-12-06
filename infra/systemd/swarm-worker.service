@@ -1,0 +1,20 @@
+[Unit]
+Description=agent-harness GPU worker (rl-ip)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rl
+Group=rl
+WorkingDirectory=/home/rl/agent-harness
+EnvironmentFile=/home/rl/agent-harness/.env.worker
+ExecStart=/home/rl/agent-harness/.venv/bin/python -m uvicorn worker.main:app --host 0.0.0.0 --port 9000
+Restart=always
+RestartSec=3
+# The worker intentionally runs untrusted project verifiers. Keep it behind
+# ZeroTier + the shared token; do not expose port 9000 to the public internet.
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

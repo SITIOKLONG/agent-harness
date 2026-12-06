@@ -1,0 +1,79 @@
+export type Stats = {
+  projects: number;
+  runs: number;
+  running: number;
+  merged: number;
+  blocked: number;
+  pruned: number;
+  events_today: number;
+  workers_online: number;
+};
+
+export type Manifest = {
+  name: string;
+  enabled: boolean;
+  description: string;
+  backend: string;
+  worktree: string;
+  roles: Record<string, boolean>;
+  tiers: string[];
+};
+
+export type Run = {
+  id: string;
+  project: string;
+  goal: string;
+  status: string;
+  parent_id: string | null;
+  steering?: string;
+  created_at: string;
+  updated_at: string;
+  cost: Record<string, unknown>;
+};
+
+export type NodeRun = {
+  id: string;
+  name: string;
+  role: string;
+  status: string;
+  metrics: Metrics | Record<string, never>;
+  diff: string;
+  detail: string;
+  score: number | null;
+  started_at: string;
+  ended_at: string | null;
+};
+
+export type Metrics = {
+  run_id?: string;
+  tier?: string;
+  passed?: boolean;
+  score?: number | null;
+  metrics?: Record<string, number>;
+  hard_constraints?: { name: string; limit: number; observed: number; ok: boolean }[];
+  error?: string | null;
+};
+
+export type Verdict = {
+  decision: string;
+  reasons: string[];
+  risks: string[];
+  confidence: number;
+};
+
+export type Ev = {
+  id: number | null;
+  run_id: string;
+  ts: string;
+  node: string;
+  role: string;
+  kind: string;
+  message: string;
+  data: Record<string, unknown>;
+};
+
+export type RunDetail = {
+  run: Run;
+  nodes: NodeRun[];
+  verdict: Verdict | null;
+};

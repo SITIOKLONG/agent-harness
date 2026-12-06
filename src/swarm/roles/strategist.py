@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+from ..llm import llm_available, structured
+from ..schemas import Manifest, TaskSpec
+
+SYSTEM = """You are the STRATEGIST of an automated research harness.
+
+You receive a goal, a short history of previous runs, and optional human
+steering. Produce ONE compact task for the builder.
+
+Rules:
+- Prefer a single, falsifiable change over a broad rewrite.
+- Never propose touching the verifier, evaluation code, protected files, or data.
+- If recent runs are stuck, propose a different hypothesis, not a bigger change.
+- Keep the summary under 120 words.
+"""
+
+
+async def strategize(
+    goal: str,
+    history: list[dict],
+    steering: str,
+    manifest: Manifest,
+) -> TaskSpec:
+    if not llm_available():
+        return TaskSpec(
+            goal=goal,
+            summary="Make one minimal change that could improve the measured score.",
+            hints=[
+                "Keep the change small and explainable.",
+                "Do not touch protected files or evaluation code.",
+            ],
+        )
+
+    lines = [f"PROJECT: {manifest.name}", f"GOAL: {goal}"]
+    if steering:
+        lines.append(f"HUMAN STEERING: {steering}")
+    if manifest.invariants:
+        lines.append(f"INVARIANTS:\n{manifest.invariants}")
+    lines.append("RECENT RUNS:")
+    for r in history[:8]:
+        lines.append(
+            f"- {r.get('id')} status={r.get('status')} best_score={r.get('best_score')}"
+        )
+    lines.append("ALLOWED PATHS: " + (", ".join(manifest.allow) or "(not restricted)"))
+    return await structured(TaskSpec, SYSTEM, "\n".join(lines))

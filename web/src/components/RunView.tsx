@@ -1,0 +1,168 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { useEventStream, mergeEvents } from "../hooks";
+import type { Metrics, NodeRun } from "../types";
+import { EventFeed } from "./EventFeed";
+import { Pill } from "./Pill";
+import { RunPipeline } from "./RunPipeline";
+
+function pickMetrics(nodes: NodeRun[]): Metrics | null {
+  for (const name of ["verify:full", "verify:medium", "verify:smoke"]) {
+    const n = nodes.find((x) => x.name === name && x.metrics && "passed" in x.metrics);
+    if (n) return n.metrics as Metrics;
+  }
+  return null;
+}
+
+export function RunView({ runId }: { runId: string }) {
+  const qc = useQueryClient();
+  const [steer, setSteer] = useState("");
+  const q = useQuery({
+    queryKey: ["run", runId],
+    queryFn: () => api.run(runId),
+    refetchInterval: 4000,
+  });
+  const { events, connected } = useEventStream(runId, () => {
+    qc.invalidateQueries({ queryKey: ["run", runId] });
+  });
+  const history = useQuery({
+    queryKey: ["events", runId],
+    queryFn: () => api.events(runId, 300),
+    refetchInterval: 10000,
+  });
+  const stream = mergeEvents(history.data ?? [], events);
+
+  useEffect(() => setSteer(""), [runId]);
+
+  const steerM = useMutation({
+    mutationFn: () => api.steer(runId, steer),
+    onSuccess: () => {
+      setSteer("");
+      qc.invalidateQueries({ queryKey: ["run", runId] });
+    },
+  });
+
+  const approveM = useMutation({
+    mutationFn: (ok: boolean) => api.approve(runId, ok),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["run", runId] }),
+  });
+
+  if (q.isLoading) return <div className="empty">loading run…</div>;
+  if (q.error) return <div className="empty err">{String(q.error)}</div>;
+  if (!q.data) return null;
+
+  const { run, nodes, verdict } = q.data;
+  const metrics = pickMetrics(nodes);
+  const diffNode = [...nodes].reverse().find((n) => n.diff);
+
+  return (
+    <div className="run-view">
+      <div className="run-head card">
+        <div>
+          <div className="eyebrow">{run.project}</div>
+          <h2>{run.goal || "(no goal)"}</h2>
+          <div className="muted mono">run {run.id} · {new Date(run.created_at).toLocaleString()}</div>
+        </div>
+        <div className="run-head-right">
+          <Pill status={run.status} />
+          <span className={connected ? "live on" : "live"}>{connected ? "live" : "offline"}</span>
+        </div>
+      </div>
+
+      <section className="card">
+        <div className="card-title">Pipeline</div>
+        <RunPipeline nodes={nodes} />
+      </section>
+
+      <div className="grid two">
+        <section className="card">
+          <div className="card-title">Metrics</div>
+          {metrics ? (
+            <>
+              <div className="kv">
+                <span>score</span>
+                <b>{metrics.score ?? "—"}</b>
+              </div>
+              <div className="kv">
+                <span>passed</span>
+                <b>{String(metrics.passed)}</b>
+              </div>
+              {Object.entries(metrics.metrics ?? {}).map(([k, v]) => (
+                <div className="kv" key={k}>
+                  <span>{k}</span>
+                  <b>{Number(v).toFixed(4)}</b>
+                </div>
+              ))}
+              {(metrics.hard_constraints ?? []).map((h) => (
+                <div className="kv" key={h.name}>
+                  <span>{h.name} ≤ {h.limit}</span>
+                  <b className={h.ok ? "ok" : "bad"}>{h.observed} {h.ok ? "✓" : "✗"}</b>
+                </div>
+              ))}
+              {metrics.error && <div className="err small">{metrics.error}</div>}
+            </>
+          ) : (
+            <div className="empty">no metrics yet</div>
+          )}
+        </section>
+
+        <section className="card">
+          <div className="card-title">Red team</div>
+          {verdict ? (
+            <>
+              <div className="kv"><span>decision</span><Pill status={verdict.decision} /></div>
+              <div className="kv"><span>confidence</span><b>{verdict.confidence.toFixed(2)}</b></div>
+              <ul className="reasons">
+                {verdict.reasons.map((r, i) => <li key={i}>{r}</li>)}
+              </ul>
+              {verdict.risks?.length > 0 && (
+                <>
+                  <div className="sub-title">risks</div>
+                  <ul className="reasons risk">
+                    {verdict.risks.map((r, i) => <li key={i}>{r}</li>)}
+                  </ul>
+                </>
+              )}
+            </>
+          ) : (
+            <div className="empty">no verdict yet</div>
+          )}
+        </section>
+      </div>
+
+      <div className="grid two">
+        <section className="card">
+          <div className="card-title">Steering</div>
+          <textarea
+            className="input area"
+            placeholder="Tell the next strategize step what to focus on…"
+            value={steer}
+            onChange={(e) => setSteer(e.target.value)}
+          />
+          <div className="row">
+            <button className="btn" disabled={!steer.trim() || steerM.isPending} onClick={() => steerM.mutate()}>
+              inject steering
+            </button>
+            {run.status === "waiting_approval" && (
+              <>
+                <button className="btn ok" onClick={() => approveM.mutate(true)}>approve merge</button>
+                <button className="btn danger" onClick={() => approveM.mutate(false)}>reject</button>
+              </>
+            )}
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-title">Live events <span className={connected ? "live on" : "live"}>{connected ? "streaming" : "offline"}</span></div>
+          <EventFeed events={[...stream].reverse()} height={300} />
+        </section>
+      </div>
+
+      <section className="card">
+        <div className="card-title">Diff</div>
+        <pre className="diff">{diffNode?.diff || "no diff yet"}</pre>
+      </section>
+    </div>
+  );
+}
