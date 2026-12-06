@@ -42,12 +42,25 @@ default; `sqlite`/`postgres` for durable resume).
 The builder is **not** a long-running chat. Each candidate gets:
 
 - a fresh worktree (git branch `swarm/<run_id>` or a copy),
-- a fresh CLI process (`codex exec --ephemeral`) or a deterministic mock,
-- a small prompt containing only: the goal, the task spec, invariants, the allow-list, and the
-  previous structured error.
+- a fresh CLI process or a deterministic mock. Codex uses `codex exec --ephemeral`.
+  OpenCode starts a new session with `run`, without a session ID or continuation flag.
+  The compatibility retry without `--standalone` also starts a new session.
+- a prompt containing the current goal, task summary, focus paths, hints, project invariants,
+  allowed paths, and any smoke error from the current run's previous attempt (up to 1,000
+  characters of combined error text).
 
-Conversation history is never carried between attempts. Memory is external: git, the `runs/`
-artifacts, and the `events` table.
+In the competitive follow-up path, the strategist gets the current project's name, goal,
+steering, invariants, and allowed paths. Its recent-run context contains at most eight rows
+from that project, including the active run when present. Each row contributes only a run ID,
+status, and `best_score` (currently the minimum recorded node score, or None). An automatic
+backtrack can also supply a prune-stage hint, clipped to 1,000 characters in the prompt.
+Builders receive the newly generated task fields, not the strategist's recent-run list.
+
+Neither prompt replays event messages, prior run goals or timestamps, stored node details,
+provider session IDs, or chat transcripts. Git/worktrees, run artifacts, and run-scoped
+events are separate from provider chat state. The fake-CLI regression in
+`src/swarm/test_fresh_roles.py` checks this at the outgoing invocation boundary, not inside
+provider storage.
 
 ## Guard
 
