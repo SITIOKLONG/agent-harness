@@ -88,12 +88,16 @@ export default function Overview() {
             {!fleetHandoffs.isLoading && !projectNames.length && (
               <div className="empty" role="status">No projects registered yet.</div>
             )}
-            {(fleetHandoffs.data ?? []).map(({ project, events }) => (
+            {(fleetHandoffs.data ?? []).map(({ project, events, mismatches }) => (
               <HandoffTopology
                 key={project}
                 project={project}
                 title={`${project} swarm`}
                 events={events}
+                error={mismatches.length ? `Excluded misattributed handoffs: ${mismatches.map(
+                  ({ eventId, expectedRun, eventRun, lineageProject }) =>
+                    `event ${eventId ?? "unknown"} (run ${eventRun}, requested ${expectedRun} from ${lineageProject})`,
+                ).join(", ")}` : undefined}
                 embedded
               />
             ))}

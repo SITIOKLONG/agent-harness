@@ -1,5 +1,6 @@
 import type { AgentsData, Manifest, RsiCampaign, QueueTask, Run, RunDetail, Stats } from "./types";
 import type { Ev } from "./types";
+import { isHandoff } from "./handoffs.ts";
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(await res.text());
@@ -30,9 +31,7 @@ export const api = {
   handoffs: (id: string) => fetch(`/api/runs/${id}/handoffs`).then((r) => json<Ev[]>(r)),
   /** Project-scoped handoffs, fetched only through runs with this exact project id. */
   projectHandoffs: async (project: string) => {
-    const runs = await api.lineage(project);
-    const batches = await Promise.all(runs.map((run) => api.handoffs(run.id)));
-    return batches.flat();
+    return (await scopedHandoffs(project)).events;
   },
   /** Project-scoped event history used together with the live SSE stream. */
   projectEvents: async (project: string, perRun = 120) => {
@@ -43,10 +42,7 @@ export const api = {
   /** Fleet portfolio data: keep each project's handoffs in its own bucket. */
   allProjectHandoffs: (projects: string[]) =>
     Promise.all(
-      projects.map(async (project) => ({
-        project,
-        events: await api.projectHandoffs(project),
-      })),
+      projects.map(scopedHandoffs),
     ),
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunDetail>(r)),
   agents: () => fetch("/api/agents").then((r) => json<AgentsData>(r)),
@@ -81,3 +77,28 @@ export const api = {
       body: JSON.stringify({ approved }),
     }).then((r) => json<{ status: string }>(r)),
 };
+
+async function scopedHandoffs(project: string) {
+  const runs = await api.lineage(project);
+  const batches = await Promise.all(
+    runs.map(async (run) => ({ run, events: await api.handoffs(run.id) })),
+  );
+  const events: Ev[] = [];
+  const mismatches: {
+    eventId: Ev["id"]; expectedRun: string; eventRun: string; lineageProject: string;
+  }[] = [];
+  for (const batch of batches) {
+    for (const event of batch.events) {
+      if (!isHandoff(event)) continue;
+      if (batch.run.project !== project || event.run_id !== batch.run.id) {
+        mismatches.push({
+          eventId: event.id, expectedRun: batch.run.id, eventRun: event.run_id,
+          lineageProject: batch.run.project,
+        });
+      } else {
+        events.push(event);
+      }
+    }
+  }
+  return { project, events, mismatches };
+}

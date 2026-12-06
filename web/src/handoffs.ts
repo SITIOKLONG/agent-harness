@@ -16,7 +16,7 @@ export function eventOrder(ev: Ev): number {
   return Number.isNaN(ts) ? 0 : ts;
 }
 
-function isHandoff(ev: Ev): boolean {
+export function isHandoff(ev: Ev): boolean {
   return (
     ev.kind === "handoff" &&
     typeof ev.data?.from_agent === "string" &&
