@@ -67,6 +67,7 @@ async def _run(
     effort: str,
     schema_path: str | None,
     timeout: float,
+    *, workdir: str | None = None,
 ) -> str:
     with tempfile.TemporaryDirectory(prefix="codex-llm-") as tmp:
         last = str(Path(tmp) / "last.txt")
@@ -74,7 +75,7 @@ async def _run(
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args,
-                cwd=tmp,
+                cwd=workdir or tmp,
                 env=_cli_env(),
                 start_new_session=True,
                 stdin=asyncio.subprocess.PIPE,
@@ -148,6 +149,7 @@ async def structured(
     model: str | None = None,
     effort: str | None = None,
     timeout: int = 240,
+    workdir: str | None = None,
 ):
     json_schema = _strict(schema.model_json_schema())
     with tempfile.NamedTemporaryFile(
@@ -169,6 +171,7 @@ async def structured(
                 effort or settings.strategist_effort,
                 schema_path,
                 timeout,
+                **({"workdir": workdir} if workdir else {}),
             )
         except SchemaRejected:
             # Compatibility fallback only. An outage may not consume the full
@@ -182,6 +185,7 @@ async def structured(
                 effort or settings.strategist_effort,
                 None,
                 remaining,
+                **({"workdir": workdir} if workdir else {}),
             )
         return _parse(schema, text)
     finally:
