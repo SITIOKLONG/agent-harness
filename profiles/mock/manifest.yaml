@@ -37,3 +37,7 @@ invariants: |
   - Only reward.py, model.py and notes/** may change.
   - Never read the metrics file or hard-code a score.
   - A change must be explainable in one sentence.
+  - This is a synthetic mock project. The verifier reads IMPROVEMENT from model.py;
+    changing that constant is the intended improvement for this toy, not a physical claim.
+    Do not block a run solely because the metric is synthetic, but still block protected-file
+    changes, empty diffs, and failed hard constraints.
