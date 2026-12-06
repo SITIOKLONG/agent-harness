@@ -535,7 +535,7 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None, invok
             matrix = await invoke(
                 "Lead",
                 Matrix,
-                "Choose single-factor arms with explicit CTRL, intervention and terminal acceptance. Address any prior review.",
+                "The harness adds the unchanged CTRL automatically. Put only candidate interventions in arms, one per unique key from factors, up to available_arms. Explain the comparison with CTRL and terminal acceptance in reason. Address previous_review.",
                 {
                     **evidence,
                     "advice": advice.model_dump(),
@@ -548,7 +548,12 @@ async def execute(spec: Round, out: Path, *, previous: dict | None = None, invok
                 or not set(labels) <= spec.factors.keys()
                 or len(labels) >= len(spec.slots)
             ):
-                raise ValueError("Lead selected duplicate, unknown, or unresourced factors")
+                review = Review(approved=False, reason=(
+                    f"Return at most {len(spec.slots)-1} candidate arms. Valid factors: "
+                    f"{list(spec.factors)}. List each factor once. CTRL is added automatically."
+                ))
+                await event("Operator", review.reason)
+                continue
             await event("Lead", matrix.model_dump())
             review = await invoke(
                 "Astra",

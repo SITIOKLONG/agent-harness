@@ -24,7 +24,7 @@ Requirements:
   Reproducibility, Next Steps.
 - Use booktabs tables for candidates and metrics.
 - Never invent numbers. Use only the JSON provided.
-- Output ONLY LaTeX, no markdown fences.
+- Begin with \\documentclass and finish with \\end{document}. Output only the LaTeX source.
 """
 
 
@@ -38,6 +38,8 @@ def _strip_fences(text: str) -> str:
 
 
 def _ensure_document(tex: str) -> str:
+    if (start := tex.find(r"\documentclass")) >= 0:
+        tex = tex[start:]
     if "\\documentclass" not in tex:
         return (
             "\\documentclass[11pt]{article}\n"

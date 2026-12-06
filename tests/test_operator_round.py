@@ -199,3 +199,33 @@ async def test_project_run_api_records_fleet_handoffs_and_scoped_measurements(tm
         assert all(event["data"]["to_agent_id"] for event in messages)
         assert all(event["data"]["from_agent_id"] for event in messages if event["data"]["topic"] == "research_assignment")
         assert [actor for actor, _ in calls] == ["Astra", "Lead", "Astra", "Sol", "Lead"]
+
+
+@pytest.mark.asyncio
+async def test_duplicated_control_returns_to_lead_before_preflight(tmp_path, monkeypatch):
+    spec = sample(tmp_path)
+    matrices = 0
+    reviews = 0
+
+    async def dispatch(actor, schema, prompt, data):
+        nonlocal matrices, reviews
+        if schema is run.Advice:
+            return schema(diagnosis="d", hypothesis="h", falsification="f")
+        if schema is run.Matrix:
+            matrices += 1
+            arm = run.Arm(factor="learning-rate", specification="Increase the rate")
+            if matrices == 1:
+                return schema(reason="Repeated CTRL", arms=[arm, arm])
+            assert "CTRL is added automatically" in data["previous_review"]["reason"]
+            return schema(reason="One candidate", arms=[arm])
+        if schema is run.Review:
+            reviews += 1
+            assert len(data["matrix"]["arms"]) == 1
+            return schema(approved=True, reason="Matched")
+        if schema is run.Edit:
+            return schema(summary="Increase rate", original="0.01", replacement="0.2")
+        return schema(selection="learning-rate", reason="Paired gain")
+
+    monkeypatch.setattr(run, "model", dispatch)
+    result = await run.execute(spec, tmp_path / "trial")
+    assert (matrices, reviews, result["status"]) == (2, 1, "completed")
