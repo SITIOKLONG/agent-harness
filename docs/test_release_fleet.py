@@ -134,7 +134,7 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
             await until("!!document.querySelector('#fleet-topology .fleet-map-message')")
             assert await js(wires) == 0
             assert await js("document.querySelectorAll('#fleet-topology .fleet-role-desk .fleet-edge').length === document.querySelectorAll('#fleet-topology .fleet-edge').length")
-            assert await js("""[...document.querySelectorAll('#fleet-topology .fleet-route-preview')].every(preview => {
+            assert await js("""[...document.querySelectorAll('#fleet-topology .fleet-route-messages p')].every(preview => {
               const box = preview.getBoundingClientRect(), desk = preview.closest('[data-desk]').getBoundingClientRect();
               return box.width > 0 && box.left >= desk.left && box.right <= desk.right + 1;
             })""")
@@ -210,9 +210,13 @@ async def browser(ws_url, url, password, rows, state, evidence, working=None):
                 .find(e => e.innerText.includes('verify:smoke#0.2 [stage] → integrate:child [stage]'))"""
             assert await js(f"({edge})?.querySelector('.fleet-route-direction').innerText") == "verify:smoke#0.2 [stage] → integrate:child [stage]"
             assert await js(f"({edge}).querySelector('.fleet-route-count').innerText") == "1"
-            assert await js(f"({edge}).querySelector('.fleet-route-preview').innerText") == event["message"]
+            assert await js(f"({edge}).nextElementSibling.querySelector('p').innerText") == event["message"]
             assert await js(f"({edge}).closest('[data-desk]').dataset.desk") == "verifier"
             assert await js(f"({edge}).dataset.fromKind === 'stage' && ({edge}).dataset.toKind === 'stage'")
+            # The default topology renders every body, including multiple messages on the same route.
+            map_messages = await js(f"""[...document.querySelector({selector}).querySelectorAll('.fleet-route-messages > li')]
+                .map(el => [JSON.parse(el.dataset.messageKey)[1], el.querySelector('p').textContent])""")
+            assert sorted(map_messages) == sorted([e["id"], e["message"]] for e in row["handoffs"])
             actual = await js(f"""[...document.querySelector({selector}).querySelectorAll('[data-seat-kind="seat"]')]
                 .map(el => el.dataset.seatName)""")
             assert sorted(actual) == sorted(slot["name"] for slot in row["slots"])

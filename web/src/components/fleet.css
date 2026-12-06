@@ -232,7 +232,7 @@
   padding:10px; text-align:left; border:1px solid #315460; background:#0c1c25; color:var(--text); cursor:pointer; }
 .fleet-map-message small { color:var(--muted); }
 .fleet-map-message strong { color:var(--cyan); font:600 12px var(--fleet-mono); overflow-wrap:anywhere; }
-.fleet-map-message span { font-size:12px; overflow-wrap:anywhere; }
+.fleet-map-message time { font-size: 12px; color: var(--muted); }
 .fleet-route-total { color: var(--fleet-muted); font: 11px var(--fleet-mono); }
 .fleet-page .fleet-map-routes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; list-style: none; margin: 3px 0 7px 6px; padding: 0 0 0 6px; border-left: 1px solid rgb(var(--seat-rgb) / .45); }
 .fleet-page .fleet-map-routes .fleet-track { position: static; width: 100%; min-width: 0; max-width: none; transform: none; --route-color: rgb(var(--seat-rgb)); }
@@ -240,8 +240,12 @@
 .fleet-page .fleet-map-routes .fleet-edge:is(:hover, :focus-visible, [aria-pressed="true"]) { border-color: var(--route-color); background: #173640; }
 .fleet-route-direction { font: 600 11px/1.35 var(--fleet-mono); color: var(--route-color); overflow-wrap: anywhere; }
 .fleet-route-count { font: 600 11px var(--fleet-mono); color: var(--fleet-text); border: 1px solid #324a54; border-radius: 3px; padding: 1px 4px; }
-.fleet-route-preview { grid-column: 1 / -1; min-width: 0; color: var(--fleet-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fleet-page .fleet-role-desk:has(.fleet-map-routes) { width: min(100%, 235px); }
+.fleet-route-messages { list-style: none; margin: 0; padding: 0 6px; text-align: left; }
+.fleet-route-messages > li { padding: 5px 2px 8px; border-bottom: 1px solid #28414a; }
+.fleet-route-messages time { color: var(--fleet-muted); font: 10px var(--fleet-mono); }
+.fleet-route-messages p { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fleet-text); font-size: 13px; line-height: 1.45; }
+.fleet-page .fleet-role-desk:has(.fleet-map-routes) { width: min(100%, 310px); }
+.fleet-page .fleet-map-routes { max-height: 25rem; overflow-y: auto; scrollbar-width: thin; }
 .fleet-project-graph { margin-top: .9rem; }
 .fleet-project-graph #fleet-topology { scroll-margin-top: 1rem; }
 .fleet-project-graph .fleet-topology { margin-bottom: 17px; }

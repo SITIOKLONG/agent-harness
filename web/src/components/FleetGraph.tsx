@@ -83,8 +83,13 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
           aria-label={`${direction(route)}, ${route.events.length} messages`} onClick={() => onRoute(route.key)}>
           <span className="fleet-route-direction">{direction(route)}</span>
           <span className="fleet-route-count" title="Message count">{route.events.length}</span>
-          <span className="fleet-route-preview">{short(route.events[0].message, 85)}</span>
         </button>
+        <ol className="fleet-route-messages" aria-label={`Messages from ${endpointLabel(route.from)} to ${endpointLabel(route.to)}`}>
+          {route.events.map(event => <li key={eventKey(event)} data-message-key={eventKey(event)}>
+            <time dateTime={event.ts}>{formatClock(event.ts)}</time>
+            <p>{event.message || "(No message text)"}</p>
+          </li>)}
+        </ol>
       </li>)}
     </ul>;
   }
@@ -114,7 +119,7 @@ function DeskScene({ group, selectedSeat, selection, onSeat, onRoute }: {
     })}
     {activity && <button className="fleet-map-message" type="button" onClick={() => onRoute(activity.key)}>
       <small>{activity.historical ? "Last recorded handoff" : "Latest handoff"}</small>
-      <strong>{direction(activity)}</strong><span>{short(activity.events[0].message, 85)}</span>
+      <strong>{direction(activity)}</strong><time dateTime={activity.events[0].ts}>{formatClock(activity.events[0].ts)}</time>
     </button>}
   </div>;
 }
