@@ -99,3 +99,20 @@ class RsiCampaign(Base):
     last_published: Mapped[str | None] = mapped_column(String(32), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProjectQueue(Base):
+    __tablename__ = "project_queues"
+
+    project: Mapped[str] = mapped_column(String(120), primary_key=True)
+
+
+class QueueTask(Base):
+    __tablename__ = "queue_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project: Mapped[str] = mapped_column(ForeignKey("project_queues.project"), index=True)
+    goal: Mapped[str] = mapped_column(Text)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id"), unique=True)
+    skipped: Mapped[bool] = mapped_column(default=False)

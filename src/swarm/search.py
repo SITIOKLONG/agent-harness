@@ -31,6 +31,8 @@ async def starting_ref(manifest: Manifest, run: RunInfo) -> str | None:
 async def backtrack(manifest: Manifest, run: RunInfo, final: dict) -> RunInfo | None:
     if manifest.worktree != "git" or final.get("status") != "pruned":
         return None
+    if "queue_task_id" in run.cost:
+        return None  # A failed queue task needs a human decision.
     count = run.cost.get("backtracks", 0)
     base = run.cost.get("base_ref")
     if not base or count >= manifest.backtrack_limit:

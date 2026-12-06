@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .. import task_queue
 from ..config import settings
 from ..db import init_db
 from ..graph import close_checkpointer, init_checkpointer
@@ -27,8 +28,12 @@ async def lifespan(app: FastAPI):
     await recover_campaigns()
     await recover_agents()
     await init_checkpointer()
-    yield
-    await close_checkpointer()
+    await task_queue.recover()
+    try:
+        yield
+    finally:
+        await task_queue.shutdown()
+        await close_checkpointer()
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)

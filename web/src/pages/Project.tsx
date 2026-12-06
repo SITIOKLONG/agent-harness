@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
 import { Pill } from "../components/Pill";
+import { ProjectQueue } from "../components/ProjectQueue";
 import { ProjectSwarm } from "../components/ProjectSwarm";
 import { RunTree } from "../components/RunTree";
 import { RunView } from "../components/RunView";
@@ -89,6 +90,7 @@ export default function Project() {
       </section>
 
       <ProjectSwarm project={name} runs={runs.data ?? []} agents={agents.data} />
+      <ProjectQueue key={name} project={name} enabled={!!project?.enabled} />
 
       {selfProject && (
         <section className="card rsi-control" aria-label="Continuous improvement">

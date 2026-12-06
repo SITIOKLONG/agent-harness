@@ -126,3 +126,11 @@ export type RsiCampaign = {
   last_published: string | null;
   note: string;
 };
+
+export type QueueTask = {
+  id: number;
+  goal: string;
+  priority: number;
+  status: "pending" | "running" | "completed" | "blocked" | "skipped";
+  run_id: string | null;
+};

@@ -1,4 +1,4 @@
-import type { AgentsData, Manifest, RsiCampaign, Run, RunDetail, Stats } from "./types";
+import type { AgentsData, Manifest, RsiCampaign, QueueTask, Run, RunDetail, Stats } from "./types";
 import type { Ev } from "./types";
 
 async function json<T>(res: Response): Promise<T> {
@@ -15,6 +15,18 @@ export const api = {
     ),
   lineage: (project: string) =>
     fetch(`/api/projects/${encodeURIComponent(project)}/lineage`).then((r) => json<Run[]>(r)),
+  projectQueue: (project: string, signal: AbortSignal) =>
+    fetch(`/api/projects/${encodeURIComponent(project)}/queue`, { signal, cache: "no-store" })
+      .then((r) => json<QueueTask[]>(r)),
+  enqueueTask: (project: string, goal: string, priority: number) =>
+    fetch(`/api/projects/${encodeURIComponent(project)}/queue`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ goal, priority }),
+    }).then((r) => json<{ id: number }>(r)),
+  skipTask: (project: string, id: number) =>
+    fetch(`/api/projects/${encodeURIComponent(project)}/queue/${id}/skip`, { method: "POST" })
+      .then((r) => json<{ ok: boolean }>(r)),
   handoffs: (id: string) => fetch(`/api/runs/${id}/handoffs`).then((r) => json<Ev[]>(r)),
   /** Project-scoped handoffs, fetched only through runs with this exact project id. */
   projectHandoffs: async (project: string) => {

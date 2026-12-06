@@ -7,11 +7,11 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sse_starlette.sse import EventSourceResponse
 
-from .. import rsi
+from .. import rsi, task_queue
 from ..agents import pool
 from ..config import settings
 from ..db import Session
@@ -38,6 +38,11 @@ class NewRun(BaseModel):
     project: str
     goal: str
     parent_id: str | None = None
+
+
+class NewTask(BaseModel):
+    goal: str = Field(max_length=4000)
+    priority: int = Field(default=0, ge=-2147483648, le=2147483647)
 
 
 class Steer(BaseModel):
@@ -112,6 +117,38 @@ async def projects():
             }
         )
     return out
+
+
+def _queue_manifest(project: str):
+    try:
+        return load_manifest(project)
+    except ProfileError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/projects/{project}/queue")
+async def project_queue(project: str):
+    return await task_queue.snapshot(_queue_manifest(project))
+
+
+@router.post("/projects/{project}/queue", status_code=201)
+async def enqueue_task(project: str, body: NewTask):
+    manifest = _queue_manifest(project)
+    if not manifest.enabled:
+        raise HTTPException(400, f"profile {project} is disabled")
+    goal = body.goal.strip()
+    if not goal:
+        raise HTTPException(422, "Enter a task goal")
+    return {"id": await task_queue.advance(manifest, add=(goal, body.priority))}
+
+
+@router.post("/projects/{project}/queue/{task_id}/skip")
+async def skip_task(project: str, task_id: int):
+    try:
+        await task_queue.advance(_queue_manifest(project), skip=task_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"ok": True}
 
 
 @router.post("/runs")
@@ -220,8 +257,15 @@ async def steer(run_id: str, body: Steer):
 
 @router.post("/runs/{run_id}/approve")
 async def approve(run_id: str, body: Approval):
-    status = await approve_run(run_id, body.approved)
-    return {"status": status}
+    run = await get_run(run_id)
+    if run and "queue_task_id" in run.cost:
+        try:
+            return {"status": await task_queue.approve(
+                load_manifest(run.project), run_id, body.approved,
+            )}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+    return {"status": await approve_run(run_id, body.approved)}
 
 
 @router.get("/events")
