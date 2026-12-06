@@ -34,7 +34,7 @@ async def handoff(
     from_agent_id, from_seat = scoped(from_agent_id, from_slot)
     to_agent_id, to_seat = scoped(to_agent_id, to_slot)
     await bus.publish(
-        run_id, node=sender, role="orchestrator", kind="handoff", message=summary[:500],
+        run_id, node=sender, role="orchestrator", kind="handoff", message=summary,
         data={"from_agent": sender, "to_agent": recipient, "topic": topic,
               "from_slot": from_slot, "to_slot": to_slot,
               "from_agent_id": from_agent_id, "to_agent_id": to_agent_id,

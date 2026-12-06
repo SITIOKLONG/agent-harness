@@ -35,8 +35,9 @@ async def test_fleet_handoff_attribution():
 
     urls, expected = {}, {}
     for project in projects:
+        body = f"{project} review\n" + "Verify the measured result. " * 24 + "\nEnd of message."
         await handoff(
-            project, "build#0.0", "red_team#0", "review", f"{project} review",
+            project, "build#0.0", "red_team#0", "review", body,
             from_slot="builder-1", to_slot="red-1",
             from_agent_id=f"{project}-builder-1", to_agent_id=f"{project}-red-1",
         )
@@ -51,6 +52,7 @@ async def test_fleet_handoff_attribution():
             event, = (await session.scalars(
                 select(EventRow).where(EventRow.run_id == project, EventRow.kind == "handoff")
             )).all()
+            assert event.message == body
             run = await session.get(Run, event.run_id)
             expected[project] = {
                 "id": event.id, "project": run.project, "run": event.run_id,
