@@ -133,7 +133,7 @@ export function RunView({ runId }: { runId: string }) {
             </li>)}</ol>
         </>}
         {referencedPolicies.length > 0 && <ul className="policy-activity">{referencedPolicies.map((policy) =>
-          <li key={policy.id}><Link to={`/p/${encodeURIComponent(run.project)}#policy-evolution`}>
+          <li key={policy.id}><Link to={`/p/${encodeURIComponent(run.project)}#policy-${policy.id}`}>
             Current history for {policyRole(policy.role)} · Policy {policy.id} ↗
           </Link></li>)}</ul>}
         {!sample && !decisions.length && <p className="small muted">

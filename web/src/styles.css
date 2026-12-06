@@ -216,7 +216,7 @@ button {
 }
 
 .grid.two {
-  grid-template-columns: 1.45fr 0.85fr;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.85fr);
   margin-bottom: 16px;
 }
 
@@ -768,6 +768,8 @@ button {
   gap: 16px;
 }
 
+.run-head > :first-child, .run-view .table { min-width: 0; overflow-wrap: anywhere; }
+
 .run-head h2 {
   margin: 4px 0 6px;
   font-size: 20px;
@@ -1114,7 +1116,7 @@ button {
   }
   .grid.two,
   .project-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

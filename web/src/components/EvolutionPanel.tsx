@@ -1,17 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { api } from "../api";
 import type { AgentSlot } from "../types";
 import { PolicyEvidence, RecordedOutcome } from "./PolicyEvidence";
 
 export function EvolutionPanel({ project, lead }: { project: string; lead?: AgentSlot }) {
   const qc = useQueryClient();
+  const { hash } = useLocation();
   const queryKey = ["evolution", project];
   const q = useQuery({ queryKey, queryFn: () => api.evolution(project), refetchInterval: 5000 });
   const rollback = useMutation({
     mutationFn: (id: number) => api.rollbackPolicy(project, id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey }); },
   });
+  useEffect(() => {
+    if (q.isSuccess && /^#policy-\d+$/.test(hash)) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [hash, q.isSuccess]);
   return (
     <section className="policy-panel" id="policy-evolution" aria-labelledby="learning-title">
       <div className="policy-panel-heading">
