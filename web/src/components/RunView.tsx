@@ -5,7 +5,7 @@ import { api } from "../api";
 import { useEventStream, mergeEvents } from "../hooks";
 import type { Metrics, NodeRun } from "../types";
 import { EventFeed } from "./EventFeed";
-import { MessageGraph } from "./MessageGraph";
+import { RunHandoffs } from "./RunHandoffs";
 import { Pill } from "./Pill";
 import { RecordedOutcome } from "./PolicyEvidence";
 import { RunPipeline } from "./RunPipeline";
@@ -274,7 +274,7 @@ export function RunView({ runId, showHandoffGraph = true }: { runId: string; sho
       </div>
 
       {handoffs.error && <div className="err small">{String(handoffs.error)}</div>}
-      {showHandoffGraph ? <MessageGraph key={runId} events={directed} />
+      {showHandoffGraph ? <RunHandoffs key={runId} events={directed} project={run.project} />
         : <Link className="link small" to={`/r/${encodeURIComponent(runId)}#handoffs`}>Open this run’s directed handoffs ↗</Link>}
 
       <section className="card">

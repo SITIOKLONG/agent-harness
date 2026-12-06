@@ -244,3 +244,6 @@
 .project-current-work code { color: var(--muted); }
 .fleet-page .fleet-seat-traffic li { grid-template-columns: auto minmax(0, 1fr); }
 .project-swarm-details > summary { cursor: pointer; color: var(--cyan); margin-bottom: 1rem; }
+
+.run-handoff-route { margin-block: .5rem; }
+.run-handoff-route summary { cursor: pointer; overflow-wrap: anywhere; }
