@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from . import cooperative
 from .agents import pool
 from .config import settings
 from .events import bus
@@ -145,7 +146,7 @@ def build_graph(manifest: Manifest, run_id: str):
             finally:
                 await pool.release(slot, outcome)
 
-        plans = await asyncio.gather(plan(False), plan(True)) if manifest.second_strategist else [await plan(False)]
+        plans = await asyncio.gather(plan(False), plan(True)) if manifest.second_strategist and manifest.builder_mode == "competitive" else [await plan(False)]
         planned = [item for item in plans if item]
         return {"task_spec": planned[0]["spec"], "plans": planned, "attempt": 0}
 
@@ -259,40 +260,55 @@ def build_graph(manifest: Manifest, run_id: str):
     def route_build(state: SwarmState) -> str:
         return "end" if state.get("status") == "blocked" else "verify"
 
+    async def run_gate(tier: str, path: str, attempt: int, *, candidate=None, commit=None):
+        if commit and not await cooperative.matches_commit(path, commit):
+            return Metrics(passed=False, error="worktree differs from the candidate commit")
+        if candidate is None:
+            m = await verify.run(manifest, tier, run_id, path, attempt)
+        else:
+            m = await verify.run(manifest, tier, run_id, path, attempt, candidate=candidate)
+        if commit and not await cooperative.matches_commit(path, commit):
+            return Metrics(passed=False, error="worktree changed during verification")
+        return m
+
+    async def smoke_candidate(c: dict, attempt: int):
+        if c.get("error"):
+            return {**c, "passed": False, "score": None, "metrics": {}}
+        name = f"verify:smoke#{attempt}.{c['index']}"
+        nid = await begin(name, "verifier", c.get("worktree"))
+        await handoff(run_id, c.get("source") or f"build#{attempt}.{c['index']}", name,
+                      "candidate", c.get("summary", ""), from_slot=c.get("slot"),
+                      from_agent_id=c.get("agent_id"), work_item=c.get("work_item"))
+        try:
+            m = await run_gate("smoke", c["worktree"], attempt,
+                               candidate=c["index"], commit=c.get("commit"))
+        except Exception as exc:
+            if not c.get("work_item"):
+                raise
+            m = Metrics(passed=False, error=str(exc)[:1000])
+        await end(
+            nid,
+            name,
+            "verifier",
+            "done" if m.passed else "failed",
+            metrics=m.model_dump(),
+            score=m.score,
+            detail=m.error or "",
+        )
+        await emit(
+            node=name,
+            role="verifier",
+            kind="metric",
+            message=f"candidate {c['index']}: {'pass' if m.passed else 'fail'} score={m.score}",
+            data={"candidate": c["index"], **m.model_dump()},
+        )
+        return {**c, "metrics": m.model_dump(), "score": m.score, "passed": m.passed}
+
     async def verify_smoke(state: SwarmState):
         attempt = state.get("attempt", 0)
         candidates = state.get("candidates", [])
 
-        async def one(c: dict):
-            if c.get("error"):
-                return {**c, "passed": False, "score": None, "metrics": {}}
-            name = f"verify:smoke#{attempt}.{c['index']}"
-            nid = await begin(name, "verifier", c.get("worktree"))
-            await handoff(run_id, f"build#{attempt}.{c['index']}", name,
-                          "candidate", c.get("summary", ""), from_slot=c.get("slot"),
-                          from_agent_id=c.get("agent_id"))
-            m = await verify.run(
-                manifest, "smoke", run_id, c["worktree"], attempt, candidate=c["index"]
-            )
-            await end(
-                nid,
-                name,
-                "verifier",
-                "done" if m.passed else "failed",
-                metrics=m.model_dump(),
-                score=m.score,
-                detail=m.error or "",
-            )
-            await emit(
-                node=name,
-                role="verifier",
-                kind="metric",
-                message=f"candidate {c['index']}: {'pass' if m.passed else 'fail'} score={m.score}",
-                data={"candidate": c["index"], **m.model_dump()},
-            )
-            return {**c, "metrics": m.model_dump(), "score": m.score, "passed": m.passed}
-
-        results = await asyncio.gather(*(one(c) for c in candidates)) if candidates else []
+        results = await asyncio.gather(*(smoke_candidate(c, attempt) for c in candidates)) if candidates else []
         passed = [c for c in results if c.get("passed") and c.get("score") is not None]
         winner: dict = {}
         if passed:
@@ -345,6 +361,11 @@ def build_graph(manifest: Manifest, run_id: str):
             return "retry"
         return "giveup"
 
+    async def cooperate(state: SwarmState):
+        return await cooperative.run(
+            manifest, run_id, state, begin=begin, end=end, emit=emit, smoke=smoke_candidate,
+        )
+
     async def debug(state: SwarmState):
         attempt = state.get("attempt", 0) + 1
         await emit(
@@ -361,9 +382,11 @@ def build_graph(manifest: Manifest, run_id: str):
         if not w:
             return {"status": "medium_fail", "m_medium": {}}
         nid = await begin("verify:medium", "verifier", w.get("worktree"))
-        await handoff(run_id, f"verify:smoke#{state.get('attempt', 0)}.{w['index']}",
-                      "verify:medium", "selected_candidate", f"smoke score={w.get('score')}")
-        m = await verify.run(manifest, "medium", run_id, w["worktree"], state.get("attempt", 0))
+        await handoff(run_id, w.get("source") or f"verify:smoke#{state.get('attempt', 0)}.{w['index']}",
+                      "verify:medium", "integrated_candidate" if w.get("integrated_commit") else "selected_candidate",
+                      w["summary"] if w.get("integrated_commit") else f"smoke score={w.get('score')}")
+        m = await run_gate("medium", w["worktree"], state.get("attempt", 0),
+                           commit=w.get("integrated_commit"))
         await end(
             nid,
             "verify:medium",
@@ -421,7 +444,7 @@ def build_graph(manifest: Manifest, run_id: str):
                 await handoff(run_id, "verify:medium", name, "metrics",
                               f"medium score={m.score}", to_slot=slot.name,
                               to_agent_id=slot.agent_id)
-                await handoff(run_id, f"build#{state.get('attempt', 0)}.{w['index']}", name,
+                await handoff(run_id, w.get("source") or f"build#{state.get('attempt', 0)}.{w['index']}", name,
                               "candidate_diff", w.get("summary", ""),
                               from_slot=w.get("slot"), to_slot=slot.name,
                               from_agent_id=w.get("agent_id"), to_agent_id=slot.agent_id)
@@ -537,7 +560,8 @@ def build_graph(manifest: Manifest, run_id: str):
             return {"status": "full_fail", "m_full": {}}
         nid = await begin("verify:full", "verifier", w.get("worktree"))
         await handoff(run_id, "red_team", "verify:full", "review_gate", "approved")
-        m = await verify.run(manifest, "full", run_id, w["worktree"], state.get("attempt", 0))
+        m = await run_gate("full", w["worktree"], state.get("attempt", 0),
+                           commit=w.get("integrated_commit"))
         await end(
             nid,
             "verify:full",
@@ -585,6 +609,7 @@ def build_graph(manifest: Manifest, run_id: str):
             "worktree": w.get("worktree"),
             "diff": w.get("diff", ""),
             "changed": w.get("changed", []),
+            "integrated_commit": w.get("integrated_commit"),
         }
         await handoff(run_id, "verify:full", "publish", "verified_candidate",
                       f"full score={(state.get('m_full') or {}).get('score')}")
@@ -647,6 +672,7 @@ def build_graph(manifest: Manifest, run_id: str):
 
     g.add_node("strategize", strategize)
     g.add_node("build", build)
+    g.add_node("cooperate", cooperate)
     g.add_node("verify_smoke", verify_smoke)
     g.add_node("debug", debug)
     g.add_node("verify_medium", verify_medium)
@@ -657,7 +683,14 @@ def build_graph(manifest: Manifest, run_id: str):
     g.add_node("prune", prune)
 
     g.add_edge(START, "strategize")
-    g.add_edge("strategize", "build")
+    if manifest.builder_mode == "cooperative":
+        g.add_edge("strategize", "cooperate")
+        g.add_conditional_edges(
+            "cooperate", lambda state: "gate" if state.get("winner") else "end",
+            {"gate": "verify_medium", "end": END},
+        )
+    else:
+        g.add_edge("strategize", "build")
     g.add_conditional_edges("build", route_build, {"verify": "verify_smoke", "end": END})
     g.add_conditional_edges(
         "verify_smoke",

@@ -19,6 +19,7 @@ class SwarmState(TypedDict, total=False):
     diff: str
     changed: list[str]
     candidates: list[dict]
+    work_items: list[dict]
     winner: dict
     red_verdicts: list[dict]
     m_smoke: dict

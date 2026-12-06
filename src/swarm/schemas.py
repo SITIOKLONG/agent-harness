@@ -33,6 +33,7 @@ class Manifest(BaseModel):
     invariants: str = ""
     backtrack_limit: int = Field(default=0, ge=0, le=10)
     second_strategist: bool = False
+    builder_mode: Literal["competitive", "cooperative"] = "competitive"
 
     def tier_timeout(self, tier: str) -> int:
         t = self.tiers.get(tier)
@@ -75,6 +76,18 @@ class TaskSpec(BaseModel):
     summary: str = ""
     hints: list[str] = Field(default_factory=list)
     focus_files: list[str] = Field(default_factory=list)
+
+
+class WorkItem(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$")
+    summary: str = Field(min_length=1, max_length=1000)
+    scope: list[str] = Field(min_length=1, max_length=24)
+    depends_on: list[str] = Field(max_length=7)
+    acceptance: str = Field(min_length=1, max_length=500)
+
+
+class CooperativePlan(TaskSpec):
+    items: list[WorkItem] = Field(min_length=1, max_length=8)
 
 
 class RedVerdict(BaseModel):

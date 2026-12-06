@@ -3,7 +3,7 @@ from __future__ import annotations
 from .. import codex_llm
 from ..config import settings
 from ..llm import llm_available, structured
-from ..schemas import Manifest, TaskSpec
+from ..schemas import CooperativePlan, Manifest, TaskSpec
 
 SYSTEM = """You are the STRATEGIST of an automated research harness.
 
@@ -56,12 +56,23 @@ async def strategize(
             TaskSpec, SYSTEM, "\n".join(lines), model="gpt-6.2-sol", effort="high",
         )
     user = "\n".join(lines)
+    cooperative = manifest.builder_mode == "cooperative"
+    schema = CooperativePlan if cooperative else TaskSpec
+    system = SYSTEM
+    if cooperative:
+        system = SYSTEM.replace("Produce ONE compact task for the builder.", (
+            "Produce a DAG of 1–8 independently smoke-verifiable work items. "
+            "Give each a unique id, a summary, exact repo-relative file paths in scope "
+            "(no directories or globs), prerequisite ids in depends_on, and a concrete "
+            "acceptance check. Use dependencies when one change needs another to be "
+            "present. Prefer disjoint file scopes for independent items."
+        ))
 
     if settings.strategist_backend == "codex":
         try:
             return await codex_llm.structured(
-                TaskSpec,
-                SYSTEM,
+                schema,
+                system,
                 user,
                 model=settings.strategist_model,
                 effort=settings.strategist_effort,
@@ -71,8 +82,10 @@ async def strategize(
 
     if llm_available():
         try:
-            return await structured(TaskSpec, SYSTEM, user)
+            return await structured(schema, system, user)
         except Exception:
             pass
 
+    if cooperative:
+        raise RuntimeError("cooperative mode requires a strategist-generated work plan")
     return _heuristic(goal, manifest)

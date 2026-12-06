@@ -22,12 +22,19 @@ async def publish(run_id: str, state: dict, manifest: Manifest) -> dict:
         "full": state.get("m_full"),
         "red": state.get("red"),
         "changed": state.get("changed", []),
+        **({"work_items": state["work_items"]} if state.get("work_items") else {}),
     }
     if manifest.worktree == "git" and state.get("worktree"):
         wt = state["worktree"]
-        await _run(["git", "-C", wt, "add", "-A"])
-        await _run(["git", "-C", wt, "commit", "-m", f"swarm: publish {run_id}"])
-        record["commit"] = await resolve_commit(wt)
+        if manifest.builder_mode == "cooperative":
+            commit = await resolve_commit(wt)
+            if commit != state.get("integrated_commit"):
+                raise RuntimeError("integration HEAD changed since the candidate was assembled")
+            record["commit"] = commit
+        else:
+            await _run(["git", "-C", wt, "add", "-A"])
+            await _run(["git", "-C", wt, "commit", "-m", f"swarm: publish {run_id}"])
+            record["commit"] = await resolve_commit(wt)
 
     (out_dir / "publish.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
 
